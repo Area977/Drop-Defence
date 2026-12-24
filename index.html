@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
 <title>Drop Defence — 像素方塊迷宮塔防</title>
 <script src="https://cdn.jsdelivr.net/npm/pixi.js@7.4.2/dist/pixi.min.js"></script>
-<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js" onerror="var s=document.createElement('script');s.src='https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';document.head.appendChild(s);"></script>
 <style>
   :root {
     --bg-deep: #111022;
@@ -898,7 +898,7 @@
   <!-- Pause Modal -->
   <div id="modal-pause" class="modal-backdrop hidden">
     <div class="modal-card brass-panel">
-      <h2>遊戲已暫停</h2>
+      <h2 id="pause-title">遊戲已暫停</h2>
       <div class="btn-row">
         <button id="btn-resume" class="btn-primary" type="button">繼續遊戲</button>
         <button id="btn-restart-pause" class="btn-secondary" type="button">重新開始</button>
@@ -3801,7 +3801,7 @@
 
   window.addEventListener('keydown', e => {
     sfx.unlock();
-    if (state.screen !== 'playing') { if (e.key === 'Escape' && state.screen === 'paused') resumeGame(); return; }
+    if (state.screen !== 'playing') { if (e.key === 'Escape' && (state.screen === 'paused' || pvpMenuOpen)) resumeGame(); return; }
     if (['ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp', ' '].includes(e.key)) e.preventDefault();
     if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') moveActive(-1);
     else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') moveActive(1);
@@ -3809,28 +3809,71 @@
     else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') softDrop();
     else if (e.key === ' ' && !e.repeat) hardDrop();
     else if (e.key === 'c' || e.key === 'C' || e.key === 'Shift') holdActive();
-    else if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') pauseGame();
+    else if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') { if (pvpMenuOpen) resumeGame(); else pauseGame(); }
   });
 
   // =========================================================
-  // 10. PvP NETWORKING (4-DIGIT CODE)
+  // 10. PvP NETWORKING (4-DIGIT CODE — HARDENED WEBRTC + SYNC)
   // =========================================================
   let pvpCode = '', pvpRole = null, bc = null, peer = null, conn = null, syncTimer = 0;
+  let pvpRetryTimer = null, pvpConnectTimeout = null, pvpHostRetries = 0;
+  let pvpMatchStartTime = 0, pvpMenuOpen = false;
+  let pvpRematchLocal = false, pvpRematchRemote = false, pvpOpponentLeft = false;
+
+  const PEER_CONFIG = {
+    debug: 1,
+    pingInterval: 5000,
+    config: {
+      iceCandidatePoolSize: 10,
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: 'stun:stun2.l.google.com:19302' },
+        { urls: 'stun:stun.cloudflare.com:3478' },
+        { urls: 'stun:stun.getbaton.io:3478' }
+      ]
+    }
+  };
+
+  function clearPvpTimers() {
+    if (pvpRetryTimer) { clearTimeout(pvpRetryTimer); pvpRetryTimer = null; }
+    if (pvpConnectTimeout) { clearTimeout(pvpConnectTimeout); pvpConnectTimeout = null; }
+  }
+
+  function isLivePvp() {
+    return state.mode === 'pvp' && pvpRole && pvpRole !== 'bot';
+  }
+
+  function notifyPvpLeaving() {
+    if (!isLivePvp()) return;
+    if (state.screen === 'playing' || state.screen === 'upgrade' || state.screen === 'paused') {
+      pvpSend({ type: 'forfeit', reason: '對手已退出對戰' });
+    } else if (state.screen === 'ended') {
+      pvpSend({ type: 'opponent_left' });
+    }
+  }
 
   function cleanupPvp() {
-    if (bc) { bc.close(); bc = null; }
+    clearPvpTimers();
+    if (bc) { try { bc.close(); } catch (_) {} bc = null; }
     if (conn) { try { conn.close(); } catch (_) {} conn = null; }
     if (peer) { try { peer.destroy(); } catch (_) {} peer = null; }
     pvpRole = null;
+    pvpHostRetries = 0;
+    pvpMenuOpen = false;
+    pvpRematchLocal = false;
+    pvpRematchRemote = false;
+    pvpOpponentLeft = false;
   }
 
   function pvpSend(msg) {
-    if (state.mode !== 'pvp') return;
-    if (bc) bc.postMessage(msg);
+    const isCtrlMsg = msg && (msg.type === 'join' || msg.type === 'start_match' || msg.type === 'forfeit' || msg.type === 'rematch_request' || msg.type === 'rematch_start' || msg.type === 'opponent_left');
+    if (state.mode !== 'pvp' && !isCtrlMsg) return;
+    if (bc) { try { bc.postMessage(msg); } catch (_) {} }
     if (conn && conn.open) { try { conn.send(msg); } catch (_) {} }
     if (pvpRole === 'bot' && msg.type === 'send_monster') {
       state.rival.coreHp = Math.max(0, state.rival.coreHp - (Math.random() * 2.4 + 0.9));
-      if (state.rival.coreHp <= 0 && state.screen === 'playing') {
+      if (state.rival.coreHp <= 0 && (state.screen === 'playing' || state.screen === 'upgrade')) {
         finishGame(true, '對手能源核心已被摧毀！你贏得 PvP 勝利！');
       }
     }
@@ -3838,74 +3881,259 @@
 
   function handlePvpMessage(msg) {
     if (!msg || !msg.type) return;
-    if (msg.type === 'join' && pvpRole === 'host' && state.screen === 'pvp_lobby') {
-      pvpSend({ type: 'start_match', code: pvpCode });
-      startMatch('pvp');
+    const inActiveMatch = state.screen === 'playing' || state.screen === 'upgrade' || state.screen === 'paused';
+    if (msg.type === 'join' && pvpRole === 'host') {
+      if (state.screen === 'pvp_lobby') {
+        clearPvpTimers();
+        pvpMatchStartTime = Date.now();
+        pvpSend({ type: 'start_match', code: pvpCode });
+        startMatch('pvp');
+      } else if (inActiveMatch && Date.now() - pvpMatchStartTime < 12000) {
+        // Re-send start_match if Guest missed the initial packet
+        pvpSend({ type: 'start_match', code: pvpCode });
+      }
     } else if (msg.type === 'start_match' && pvpRole === 'guest' && state.screen === 'pvp_lobby') {
+      clearPvpTimers();
+      pvpMatchStartTime = Date.now();
       startMatch('pvp');
     } else if (msg.type === 'state' && state.mode === 'pvp') {
       state.rival.grid = msg.grid;
       state.rival.coreHp = msg.coreHp;
       state.rival.dangerTimer = msg.dangerTimer;
       state.rival.wave = msg.wave;
-    } else if (msg.type === 'send_monster' && state.mode === 'pvp' && state.screen === 'playing') {
+    } else if (msg.type === 'send_monster' && state.mode === 'pvp' && inActiveMatch) {
       spawnEnemy(msg.kind, true);
-    } else if (msg.type === 'defeated' && state.mode === 'pvp' && state.screen === 'playing') {
+    } else if (msg.type === 'defeated' && state.mode === 'pvp' && inActiveMatch) {
       finishGame(true, `對手落敗（${msg.reason}）！你贏得勝利！`);
+    } else if (msg.type === 'forfeit' && state.mode === 'pvp' && inActiveMatch) {
+      pvpOpponentLeft = true;
+      finishGame(true, `${msg.reason || '對手已退出對戰'}，你自動獲勝！`);
+    } else if (msg.type === 'opponent_left' && state.mode === 'pvp') {
+      pvpOpponentLeft = true;
+      if (state.screen === 'ended') {
+        document.getElementById('btn-play-again').textContent = '返回 PvP 大廳';
+        showToast('對手已離開房間', 2200);
+      }
+    } else if (msg.type === 'rematch_request' && isLivePvp() && state.screen === 'ended') {
+      pvpRematchRemote = true;
+      if (pvpRematchLocal) {
+        pvpSend({ type: 'rematch_start', code: pvpCode });
+        startMatch('pvp');
+      } else {
+        document.getElementById('btn-play-again').textContent = '接受對手再戰！';
+        showToast('對手邀請再戰一局！', 2500);
+      }
+    } else if (msg.type === 'rematch_start' && isLivePvp() && state.screen === 'ended') {
+      startMatch('pvp');
     }
   }
 
   function setPvpStatus(text) { document.getElementById('pvp-status').textContent = text; }
 
+  function attachIceDiagnostics(dataConn) {
+    const checkPc = () => {
+      const pc = dataConn && dataConn.peerConnection;
+      if (!pc) return;
+      pc.oniceconnectionstatechange = () => {
+        const st = pc.iceConnectionState;
+        if (state.screen === 'pvp_lobby') {
+          if (st === 'checking') {
+            setPvpStatus(`🔄 已找到房間 ${pvpCode}，正在進行 WebRTC NAT 穿透...`);
+          } else if (st === 'failed') {
+            setPvpStatus(`⚠️ WebRTC NAT/防火牆受限（ICE: failed）。兩部雲端主機或嚴格防火牆需 TURN 中繼或 WebSocket 伺服器。`);
+          }
+        }
+      };
+    };
+    checkPc();
+    setTimeout(checkPc, 300);
+  }
+
   function hostPvpRoom() {
     cleanupPvp();
+    state.mode = 'pvp';
     pvpRole = 'host';
     pvpCode = String(1000 + Math.floor(Math.random() * 9000));
     document.getElementById('pvp-choice-view').classList.add('hidden');
     document.getElementById('pvp-host-view').classList.remove('hidden');
     document.getElementById('host-code-text').textContent = pvpCode;
-    setPvpStatus(`等待對手輸入 ${pvpCode} 加入房間...`);
+    setPvpStatus(`🟡 正在連線 PeerJS 伺服器註冊房間 ${pvpCode}...`);
+
     if ('BroadcastChannel' in window) {
       bc = new BroadcastChannel('drop_defence_pvp_' + pvpCode);
       bc.onmessage = ev => handlePvpMessage(ev.data);
     }
-    if (typeof Peer !== 'undefined') {
+
+    if (typeof Peer === 'undefined') {
+      setPvpStatus(`⚠️ PeerJS 函式庫未載入，目前僅支援同瀏覽器雙分頁以 ${pvpCode} 直連。`);
+      return;
+    }
+
+    const startHostPeer = () => {
       try {
-        peer = new Peer('drop-defence-v1-' + pvpCode);
+        if (peer) { try { peer.destroy(); } catch (_) {} peer = null; }
+        peer = new Peer('drop-defence-v1-' + pvpCode, PEER_CONFIG);
+
+        peer.on('open', () => {
+          setPvpStatus(`🟢 跨裝置房間已就緒！請對手輸入 ${pvpCode} 加入...`);
+        });
+
         peer.on('connection', c => {
           conn = c;
-          c.on('open', () => { c.send({ type: 'start_match', code: pvpCode }); startMatch('pvp'); });
+          setPvpStatus(`🔄 對手正在連線至房間 ${pvpCode}，建立資料通道中...`);
+          attachIceDiagnostics(c);
+          c.on('open', () => {
+            clearPvpTimers();
+            pvpMatchStartTime = Date.now();
+            c.send({ type: 'start_match', code: pvpCode });
+            if (state.screen === 'pvp_lobby') startMatch('pvp');
+          });
           c.on('data', data => handlePvpMessage(data));
+          c.on('error', err => {
+            if (state.screen === 'pvp_lobby') {
+              setPvpStatus(`⚠️ 連線通道錯誤（${err && err.type ? err.type : 'webrtc'}），請重試。`);
+            }
+          });
+          c.on('close', () => {
+            pvpOpponentLeft = true;
+            if (isLivePvp() && (state.screen === 'playing' || state.screen === 'upgrade' || state.screen === 'paused')) {
+              finishGame(true, '對手已斷線，你自動獲勝！');
+            } else if (isLivePvp() && state.screen === 'ended') {
+              document.getElementById('btn-play-again').textContent = '返回 PvP 大廳';
+              showToast('對手已離開房間', 2200);
+            }
+          });
         });
-        peer.on('error', () => setPvpStatus(`等待對手（同瀏覽器雙分頁可用 ${pvpCode} 直連）...`));
-      } catch (_) {}
-    }
+
+        peer.on('error', err => {
+          const errType = (err && err.type) ? err.type : 'unknown';
+          if (errType === 'unavailable-id' && pvpHostRetries < 3) {
+            pvpHostRetries++;
+            pvpCode = String(1000 + Math.floor(Math.random() * 9000));
+            document.getElementById('host-code-text').textContent = pvpCode;
+            if (bc) { try { bc.close(); } catch (_) {} }
+            if ('BroadcastChannel' in window) {
+              bc = new BroadcastChannel('drop_defence_pvp_' + pvpCode);
+              bc.onmessage = ev => handlePvpMessage(ev.data);
+            }
+            setPvpStatus(`🟡 房號撞號，自動更換為 ${pvpCode} 重新註冊...`);
+            pvpRetryTimer = setTimeout(startHostPeer, 500);
+            return;
+          }
+          setPvpStatus(`⚠️ PeerJS 錯誤 (${errType})：跨裝置信令暫時受阻（同瀏覽器雙分頁仍可用 ${pvpCode} 直連）。`);
+        });
+      } catch (e) {
+        setPvpStatus(`⚠️ PeerJS 初始化失敗（${e.message || 'error'}）。`);
+      }
+    };
+
+    startHostPeer();
   }
 
   function joinPvpRoom() {
     const code = document.getElementById('join-code-input').value.trim();
     if (!/^\d{4}$/.test(code)) { setPvpStatus('請輸入正確的 4 位數字確認碼。'); return; }
     cleanupPvp();
+    state.mode = 'pvp';
     pvpRole = 'guest';
     pvpCode = code;
-    setPvpStatus(`正在連線至房間 ${code}...`);
+    setPvpStatus(`🟡 正在連線至房間 ${code}...`);
+
     if ('BroadcastChannel' in window) {
       bc = new BroadcastChannel('drop_defence_pvp_' + code);
       bc.onmessage = ev => handlePvpMessage(ev.data);
       bc.postMessage({ type: 'join', code });
+      setTimeout(() => {
+        if (bc && state.screen === 'pvp_lobby' && pvpRole === 'guest') {
+          try { bc.postMessage({ type: 'join', code }); } catch (_) {}
+        }
+      }, 450);
     }
-    if (typeof Peer !== 'undefined') {
-      try {
-        peer = new Peer();
-        peer.on('open', () => {
-          conn = peer.connect('drop-defence-v1-' + code);
-          conn.on('open', () => conn.send({ type: 'join', code }));
-          conn.on('data', data => handlePvpMessage(data));
+
+    if (typeof Peer === 'undefined') {
+      setPvpStatus(`⚠️ PeerJS 函式庫未載入，僅嘗試同瀏覽器分頁直連房間 ${code}...`);
+      return;
+    }
+
+    const MAX_ATTEMPTS = 4;
+    let attempt = 0;
+    let isConnected = false;
+
+    try {
+      peer = new Peer(PEER_CONFIG);
+
+      const tryConnect = () => {
+        if (isConnected || state.screen !== 'pvp_lobby' || !peer || peer.destroyed) return;
+        attempt++;
+        setPvpStatus(`🔄 正在尋找並連線至跨裝置房間 ${code}（第 ${attempt}/${MAX_ATTEMPTS} 次）...`);
+        if (conn) { try { conn.close(); } catch (_) {} conn = null; }
+
+        conn = peer.connect('drop-defence-v1-' + code, { reliable: true, serialization: 'json' });
+        attachIceDiagnostics(conn);
+
+        conn.on('open', () => {
+          isConnected = true;
+          clearPvpTimers();
+          setPvpStatus(`🟢 已連上房間 ${code}，正在同步開局...`);
+          conn.send({ type: 'join', code });
         });
-        peer.on('error', () => setPvpStatus('找不到跨裝置房間，同瀏覽器測試請確認另一分頁已開房。'));
-      } catch (_) {}
+
+        conn.on('data', data => handlePvpMessage(data));
+
+        conn.on('error', err => {
+          if (!isConnected && state.screen === 'pvp_lobby') {
+            setPvpStatus(`⚠️ 連線通道錯誤（${err && err.type ? err.type : 'webrtc'}）。`);
+          }
+        });
+
+        conn.on('close', () => {
+          pvpOpponentLeft = true;
+          if (isLivePvp() && (state.screen === 'playing' || state.screen === 'upgrade' || state.screen === 'paused')) {
+            finishGame(true, '與房主連線已中斷，你自動獲勝！');
+          } else if (isLivePvp() && state.screen === 'ended') {
+            document.getElementById('btn-play-again').textContent = '返回 PvP 大廳';
+            showToast('房主已離開房間', 2200);
+          }
+        });
+
+        if (pvpConnectTimeout) clearTimeout(pvpConnectTimeout);
+        pvpConnectTimeout = setTimeout(() => {
+          if (!isConnected && state.screen === 'pvp_lobby') {
+            if (attempt < MAX_ATTEMPTS) {
+              tryConnect();
+            } else {
+              const pcState = conn && conn.peerConnection ? conn.peerConnection.iceConnectionState : 'timeout';
+              setPvpStatus(`⚠️ 無法連上房間 ${code}（ICE: ${pcState}）。請確認房主已顯示「🟢 跨裝置房間已就緒」；若在雲端主機或嚴格防火牆環境，純 P2P 可能會被 NAT 阻擋。`);
+            }
+          }
+        }, 4500);
+      };
+
+      peer.on('open', () => {
+        tryConnect();
+      });
+
+      peer.on('error', err => {
+        const errType = (err && err.type) ? err.type : 'unknown';
+        if (errType === 'peer-unavailable' && !isConnected && attempt < MAX_ATTEMPTS && state.screen === 'pvp_lobby') {
+          if (pvpConnectTimeout) clearTimeout(pvpConnectTimeout);
+          setPvpStatus(`🔄 房間 ${code} 尚未就緒（peer-unavailable），1.5 秒後重試（${attempt}/${MAX_ATTEMPTS}）...`);
+          pvpRetryTimer = setTimeout(tryConnect, 1500);
+          return;
+        }
+        clearPvpTimers();
+        if (errType === 'peer-unavailable') {
+          setPvpStatus(`⚠️ 找不到跨裝置房間 ${code}（peer-unavailable）。請確認房主畫面已顯示「🟢 跨裝置房間已就緒」，且雙方都能存取 0.peerjs.com。`);
+        } else {
+          setPvpStatus(`⚠️ PeerJS 連線失敗（${errType}）。可能是網路封鎖信令伺服器或 NAT 防火牆阻擋。`);
+        }
+      });
+    } catch (e) {
+      setPvpStatus(`⚠️ PeerJS 初始化失敗（${e.message || 'error'}）。`);
     }
   }
+
+  window.addEventListener('beforeunload', () => { notifyPvpLeaving(); });
 
   function startBotPvp() {
     cleanupPvp();
@@ -3959,6 +4187,11 @@
     document.getElementById('app').classList.remove('in-menu');
     state.mode = mode;
     state.screen = 'playing';
+    pvpMenuOpen = false;
+    pvpRematchLocal = false;
+    pvpRematchRemote = false;
+    pvpOpponentLeft = false;
+    pvpMatchStartTime = Date.now();
     state.bag = [];
     state.nextQueue = [];
     state.hold = null;
@@ -4104,12 +4337,38 @@
     document.getElementById('modal-upgrade').classList.remove('hidden');
   }
 
-  function pauseGame() { if (state.screen === 'playing') { state.screen = 'paused'; document.getElementById('modal-pause').classList.remove('hidden'); } }
-  function resumeGame() { if (state.screen === 'paused') { state.screen = 'playing'; document.getElementById('modal-pause').classList.add('hidden'); } }
+  function pauseGame() {
+    if (state.screen !== 'playing') return;
+    const titleEl = document.getElementById('pause-title');
+    const restartBtn = document.getElementById('btn-restart-pause');
+    const quitBtn = document.getElementById('btn-quit-pause');
+    if (isLivePvp()) {
+      // Real-time PvP cannot freeze the opponent; open non-blocking menu overlay
+      pvpMenuOpen = true;
+      titleEl.textContent = 'PvP 對戰選單（對戰進行中）';
+      restartBtn.classList.add('hidden');
+      quitBtn.textContent = '投降並返回主選單';
+      document.getElementById('modal-pause').classList.remove('hidden');
+    } else {
+      state.screen = 'paused';
+      titleEl.textContent = '遊戲已暫停';
+      restartBtn.classList.remove('hidden');
+      quitBtn.textContent = '返回主選單';
+      document.getElementById('modal-pause').classList.remove('hidden');
+    }
+  }
+  function resumeGame() {
+    pvpMenuOpen = false;
+    if (state.screen === 'paused') state.screen = 'playing';
+    document.getElementById('modal-pause').classList.add('hidden');
+  }
   function finishGame(isVictory, message) {
     if (state.screen === 'ended') return;
+    const wasActive = state.screen === 'playing' || state.screen === 'upgrade' || state.screen === 'paused';
+    hideAllModals();
+    pvpMenuOpen = false;
     state.screen = 'ended';
-    if (!isVictory && state.mode === 'pvp') {
+    if (!isVictory && state.mode === 'pvp' && wasActive) {
       pvpSend({ type: 'defeated', reason: state.coreHp <= 0 ? '核心被毀' : '警戒線超時 10 秒' });
     }
     if (isVictory) sfx.victory(); else sfx.defeat();
@@ -4119,6 +4378,8 @@
     document.getElementById('end-score').textContent = state.score.toLocaleString();
     document.getElementById('end-lines').textContent = state.lines;
     document.getElementById('end-kills').textContent = state.kills;
+    const playAgainBtn = document.getElementById('btn-play-again');
+    playAgainBtn.textContent = (isLivePvp() && pvpOpponentLeft) ? '返回 PvP 大廳' : '再玩一局';
     document.getElementById('modal-end').classList.remove('hidden');
   }
 
@@ -4133,6 +4394,7 @@
   document.getElementById('btn-join-room').addEventListener('click', joinPvpRoom);
   document.getElementById('btn-pvp-bot').addEventListener('click', startBotPvp);
   function returnToMenu() {
+    notifyPvpLeaving();
     cleanupPvp();
     hideAllModals();
     document.getElementById('app').classList.add('in-menu');
@@ -4141,6 +4403,7 @@
     document.getElementById('modal-menu').classList.remove('hidden');
   }
   document.getElementById('btn-exit-game').addEventListener('click', () => {
+    notifyPvpLeaving();
     cleanupPvp();
     hideAllModals();
     state.screen = 'exited';
@@ -4157,13 +4420,36 @@
     }, 120);
   });
   document.getElementById('btn-pvp-back').addEventListener('click', returnToMenu);
-  document.getElementById('btn-pause').addEventListener('click', () => { if (state.screen === 'playing') pauseGame(); else if (state.screen === 'paused') resumeGame(); });
+  document.getElementById('btn-pause').addEventListener('click', () => {
+    if (state.screen === 'paused' || pvpMenuOpen) resumeGame();
+    else if (state.screen === 'playing') pauseGame();
+  });
   document.getElementById('btn-resume').addEventListener('click', resumeGame);
-  document.getElementById('btn-restart-pause').addEventListener('click', () => startMatch(state.mode));
+  document.getElementById('btn-restart-pause').addEventListener('click', () => { if (!isLivePvp()) startMatch(state.mode); });
   document.getElementById('btn-quit-pause').addEventListener('click', returnToMenu);
   document.getElementById('btn-play-again').addEventListener('click', () => {
-    if (state.mode === 'pvp' && pvpRole !== 'bot') { hideAllModals(); document.getElementById('modal-pvp').classList.remove('hidden'); state.screen = 'pvp_lobby'; }
-    else startMatch(state.mode);
+    if (isLivePvp()) {
+      if (pvpOpponentLeft || (!bc && (!conn || !conn.open))) {
+        cleanupPvp();
+        hideAllModals();
+        state.screen = 'pvp_lobby';
+        document.getElementById('pvp-choice-view').classList.remove('hidden');
+        document.getElementById('pvp-host-view').classList.add('hidden');
+        setPvpStatus('');
+        document.getElementById('modal-pvp').classList.remove('hidden');
+      } else {
+        pvpRematchLocal = true;
+        pvpSend({ type: 'rematch_request', code: pvpCode });
+        if (pvpRematchRemote) {
+          pvpSend({ type: 'rematch_start', code: pvpCode });
+          startMatch('pvp');
+        } else {
+          document.getElementById('btn-play-again').textContent = '等待對手同意再戰...';
+        }
+      }
+    } else {
+      startMatch(state.mode);
+    }
   });
   document.getElementById('btn-end-menu').addEventListener('click', returnToMenu);
   document.getElementById('btn-mute').addEventListener('click', e => { sfx.unlock(); e.currentTarget.textContent = sfx.toggleMute() ? '🔇' : '🔊'; });
