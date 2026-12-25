@@ -4,7 +4,6 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
 <title>Drop Defence — 方塊築城 × 士兵塔防 Roguelite</title>
-<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js" onerror="var s=document.createElement('script');s.src='https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';document.head.appendChild(s);"></script>
 <script src="https://cdn.jsdelivr.net/npm/pixi.js@8/dist/pixi.min.js" onerror="var s=document.createElement('script');s.src='https://unpkg.com/pixi.js@8/dist/pixi.min.js';document.head.appendChild(s);"></script>
 <style>
   :root {
@@ -180,6 +179,32 @@
     color: var(--text);
     display: flex;
     justify-content: space-between;
+  }
+  #rival-box .r-sub {
+    font-size: 9.5px;
+    color: var(--muted);
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+    margin-top: 2px;
+  }
+  #rival-box .r-net {
+    font-size: 9.5px;
+    font-weight: 800;
+    color: #7ef7b2;
+    margin-top: 2px;
+  }
+  #rival-box .r-net.warn { color: #ffd84d; }
+  #rival-box .r-net.bad { color: #ff6b7c; }
+  #rival-box.incoming {
+    animation: rivalPulse 0.45s ease;
+    border-color: #ff4558;
+    box-shadow: 0 0 14px rgba(255, 69, 88, 0.72);
+  }
+  @keyframes rivalPulse {
+    0% { transform: scale(1); }
+    45% { transform: scale(1.06); }
+    100% { transform: scale(1); }
   }
 
   /* Boss Bar */
@@ -747,6 +772,10 @@
       <span id="rival-hp-text">100%</span>
       <span id="rival-wave-text">W1</span>
     </div>
+    <div class="r-sub">
+      <span id="rival-units-text">⚔️ 0 · 🧱 2</span>
+    </div>
+    <div id="rival-net-text" class="r-net">🟢 已連線</div>
   </div>
 
   <!-- Boss HP Bar -->
@@ -863,13 +892,17 @@
           <button id="btn-pvp-bot" class="btn-cyan" type="button">立即測試對戰（vs AI）</button>
         </div>
         <div class="code-input-row">
-          <input id="join-code-input" type="text" inputmode="numeric" maxlength="4" placeholder="4位房碼" />
+          <input id="join-code-input" type="text" inputmode="numeric" maxlength="8" placeholder="4位房碼" />
           <button id="btn-join-room" class="btn-cyan" type="button">加入房間</button>
         </div>
       </div>
       <div id="pvp-host-view" class="hidden">
-        <div style="font-size:12px; color:var(--muted);">分享此 4 位房碼給對手加入：</div>
+        <div style="font-size:12px; color:var(--muted);">分享此 4 位房碼或邀請連結給對手加入：</div>
         <div id="host-code-text" class="pvp-code-display">----</div>
+        <div class="btn-row" style="margin-top:8px;">
+          <button id="btn-copy-invite" class="btn-cyan" type="button">複製邀請連結</button>
+          <button id="btn-copy-code" class="btn-secondary" type="button">複製房碼</button>
+        </div>
       </div>
       <div id="pvp-status" class="status-line"></div>
       <div class="btn-row">
@@ -1576,6 +1609,7 @@
     grid: emptyGrid(),
     active: null,
     bag: [],
+    pieceRng: Math.random,
     nextQueue: [],
     fallTimer: 0,
     fallInterval: 1.85,
@@ -1634,7 +1668,12 @@
     drag: { active: false, unit: null, x: 0, y: 0, hoverR: -1, hoverC: -1, valid: false, isUpgrade: false },
 
     // Rival state for PvP
-    rival: { coreHp: 100, maxCoreHp: 100, wave: 1, isBot: false, botTimer: 0, botSendTimer: 0 }
+    rival: {
+      coreHp: 100, maxCoreHp: 100, wave: 1,
+      soldiers: 0, walls: 2, kills: 0,
+      isBot: false, botTimer: 0, botSendTimer: 0,
+      reconnecting: false, reconnectUntil: 0
+    }
   };
 
   function isCoreCell(r, c) {
@@ -2045,17 +2084,28 @@
   // =========================================================
   // 6. TETROMINO WALL-BUILDING ENGINE
   // =========================================================
-  function shuffle(arr) {
+  function mulberry32(seed) {
+    let a = (Number(seed) >>> 0) || 1;
+    return () => {
+      a |= 0;
+      a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function shuffle(arr, rng = Math.random) {
     const a = arr.slice();
     for (let i = a.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
+      const j = Math.floor(rng() * (i + 1));
       [a[i], a[j]] = [a[j], a[i]];
     }
     return a;
   }
 
   function drawPieceFromBag() {
-    if (state.bag.length === 0) state.bag = shuffle([0, 1, 2, 3, 4, 5, 6]);
+    if (state.bag.length === 0) state.bag = shuffle([0, 1, 2, 3, 4, 5, 6], state.pieceRng || Math.random);
     const idx = state.bag.pop();
     return TETROMINOES[idx].map(row => row.slice());
   }
@@ -2767,7 +2817,7 @@
       sfx.kill(e.isBoss);
       updateShopUI();
 
-      if (state.mode === 'pvp' && !e.isBoss) {
+      if (state.mode === 'pvp' && !e.isBoss && !e.fromPvp) {
         state.sentKills += 1;
         pvpSend({ type: 'send_monster', kind: e.kind });
       }
@@ -3255,7 +3305,7 @@
     });
   }
 
-  function startMatch(mode) {
+  function startMatch(mode, opts = {}) {
     sfx.unlock();
     hideAllModals();
     document.getElementById('app').classList.remove('in-menu');
@@ -3266,11 +3316,13 @@
     pvpRematchRemote = false;
     pvpOpponentLeft = false;
     pvpMatchStartTime = Date.now();
+    pvpIncomingToastAt = 0;
 
     state.grid = emptyGrid();
     state.soldiers = [];
     state.inspectedSoldierId = null;
     state.bag = [];
+    state.pieceRng = (opts && opts.seed) ? mulberry32(opts.seed) : Math.random;
     state.nextQueue = [];
     state.enemies = [];
     state.projectiles = [];
@@ -3311,7 +3363,12 @@
     state.hintStep = 1;
     state.hintFadeTimer = 0;
 
-    state.rival = { coreHp: 100, maxCoreHp: 100, wave: 1, isBot: pvpRole === 'bot', botTimer: 0, botSendTimer: 0 };
+    state.rival = {
+      coreHp: 100, maxCoreHp: 100, wave: 1,
+      soldiers: 0, walls: 2, kills: 0,
+      isBot: pvpRole === 'bot', botTimer: 0, botSendTimer: 0,
+      reconnecting: false, reconnectUntil: 0
+    };
 
     // Seed 2 starter protective stone walls flanking the Center Core so player can deploy immediately!
     const wHp = 120;
@@ -3396,10 +3453,32 @@
     coreEl.className = 'badge ' + (pct < 40 ? 'badge-red' : 'badge-emerald');
     if (state.mode === 'pvp') {
       document.getElementById('sent-badge').textContent = `送怪 ${state.sentKills}`;
-      const rPct = Math.max(0, Math.round((state.rival.coreHp / state.rival.maxCoreHp) * 100));
+      const rPct = Math.max(0, Math.round((state.rival.coreHp / Math.max(1, state.rival.maxCoreHp)) * 100));
       document.getElementById('rival-hp-fill').style.width = `${rPct}%`;
       document.getElementById('rival-hp-text').textContent = `${rPct}%`;
       document.getElementById('rival-wave-text').textContent = `W${state.rival.wave}`;
+      const unitsEl = document.getElementById('rival-units-text');
+      if (unitsEl) unitsEl.textContent = `⚔️ ${state.rival.soldiers || 0} · 🧱 ${state.rival.walls || 0}`;
+      const netEl = document.getElementById('rival-net-text');
+      if (netEl) {
+        if (pvpRole === 'bot') {
+          netEl.textContent = '🤖 AI 模擬對手';
+          netEl.className = 'r-net';
+        } else if (pvpOpponentLeft) {
+          netEl.textContent = '🔴 對手已離線';
+          netEl.className = 'r-net bad';
+        } else if (state.rival.reconnecting) {
+          const rem = Math.max(0, Math.ceil((state.rival.reconnectUntil - Date.now()) / 1000));
+          netEl.textContent = `⚠️ 對手重連中 ${rem}s`;
+          netEl.className = 'r-net warn';
+        } else if (!pvpWs || pvpWs.readyState !== 1) {
+          netEl.textContent = '🟡 網路重連中...';
+          netEl.className = 'r-net warn';
+        } else {
+          netEl.textContent = pvpRttMs != null ? `🟢 ${pvpRttMs}ms` : '🟢 已連線';
+          netEl.className = 'r-net';
+        }
+      }
     }
     const boss = state.enemies.find(e => e.isBoss);
     const bossWrap = document.getElementById('boss-bar-wrap');
@@ -3412,104 +3491,372 @@
   }
 
   // =========================================================
-  // 11. PvP NETWORKING (BROADCASTCHANNEL + HARDENED PEERJS)
+  // 11. PvP NETWORKING (CLOUDFLARE DURABLE OBJECT WEBSOCKET RELAY)
   // =========================================================
-  let pvpCode = '', pvpRole = null, bc = null, peer = null, conn = null, syncTimer = 0;
-  let pvpRetryTimer = null, pvpConnectTimeout = null, pvpHostRetries = 0;
+  const DEFAULT_RELAY_WS = 'wss://drop-defence-relay.area977.workers.dev/ws';
+  const PING_INTERVAL_MS = 8000;
+  const WATCHDOG_INTERVAL_MS = 3000;
+  const PONG_STALE_MS = 18000;
+  const MAX_HOST_CODE_RETRIES = 3;
+  const MAX_RECONNECT_ATTEMPTS = 8;
+
+  let pvpCode = '', pvpRole = null, pvpWs = null, syncTimer = 0;
+  let pvpClosingIntentionally = false;
+  let pvpSessionId = makeSessionId();
+  let pvpPingTimer = null, pvpWatchdogTimer = null, pvpReconnectTimer = null;
+  let pvpLastPingSentAt = 0, pvpLastPongAt = 0, pvpRttMs = null;
+  let pvpHostCodeRetries = 0, pvpReconnectAttempts = 0;
   let pvpMatchStartTime = 0, pvpMenuOpen = false;
   let pvpRematchLocal = false, pvpRematchRemote = false, pvpOpponentLeft = false;
+  let pvpIncomingToastAt = 0, pvpPulseTimer = null;
 
-  const PEER_CONFIG = {
-    debug: 1, pingInterval: 5000,
-    config: {
-      iceCandidatePoolSize: 10,
-      iceServers: [
-        { urls: 'stun:stun.l.google.com:19302' },
-        { urls: 'stun:stun1.l.google.com:19302' },
-        { urls: 'stun:stun.cloudflare.com:3478' }
-      ]
+  function makeSessionId() {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
     }
-  };
+    return 'dd_' + Math.random().toString(36).slice(2) + '_' + Date.now().toString(36);
+  }
+
+  function getRelayBaseUrl() {
+    try {
+      const custom = new URLSearchParams(window.location.search).get('relay');
+      if (custom) {
+        const u = new URL(custom);
+        if (u.protocol === 'ws:' || u.protocol === 'wss:') return u.toString().replace(/\/$/, '');
+      }
+    } catch (_) {}
+    return DEFAULT_RELAY_WS;
+  }
+
+  function normalizeRoomCode(raw) {
+    return String(raw || '').normalize('NFKC').replace(/[^0-9]/g, '').slice(0, 4);
+  }
+
+  function countWalls() {
+    let total = 0;
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        if (state.grid[r][c] && !isCoreCell(r, c)) total++;
+      }
+    }
+    return total;
+  }
 
   function clearPvpTimers() {
-    if (pvpRetryTimer) { clearTimeout(pvpRetryTimer); pvpRetryTimer = null; }
-    if (pvpConnectTimeout) { clearTimeout(pvpConnectTimeout); pvpConnectTimeout = null; }
+    if (pvpPingTimer) { clearInterval(pvpPingTimer); pvpPingTimer = null; }
+    if (pvpWatchdogTimer) { clearInterval(pvpWatchdogTimer); pvpWatchdogTimer = null; }
+    if (pvpReconnectTimer) { clearTimeout(pvpReconnectTimer); pvpReconnectTimer = null; }
+    if (pvpPulseTimer) { clearTimeout(pvpPulseTimer); pvpPulseTimer = null; }
   }
+
   function isLivePvp() { return state.mode === 'pvp' && pvpRole && pvpRole !== 'bot'; }
-  function setPvpStatus(txt) { document.getElementById('pvp-status').textContent = txt; }
+  function setPvpStatus(txt) {
+    const el = document.getElementById('pvp-status');
+    if (el) el.textContent = txt;
+  }
+
+  function pulseRivalIncoming(kind) {
+    const box = document.getElementById('rival-box');
+    if (box) {
+      box.classList.remove('incoming');
+      void box.offsetWidth;
+      box.classList.add('incoming');
+      if (pvpPulseTimer) clearTimeout(pvpPulseTimer);
+      pvpPulseTimer = setTimeout(() => box.classList.remove('incoming'), 500);
+    }
+    const now = Date.now();
+    if (now - pvpIncomingToastAt >= 2500) {
+      pvpIncomingToastAt = now;
+      const name = (ENEMY_DEFS[kind] && ENEMY_DEFS[kind].name) ? ENEMY_DEFS[kind].name : '怪物';
+      showToast(`⚠️ 對手送來 ${name}！`, 1500);
+    }
+  }
+
+  function cleanRoomQueryParam() {
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('room')) {
+        url.searchParams.delete('room');
+        window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+      }
+    } catch (_) {}
+  }
 
   function notifyPvpLeaving() {
     if (!isLivePvp()) return;
     if (state.screen === 'playing' || state.screen === 'upgrade' || state.screen === 'paused') {
       pvpSend({ type: 'forfeit', reason: '對手已退出對戰' });
-    } else if (state.screen === 'ended') {
-      pvpSend({ type: 'opponent_left' });
+    } else if (state.screen === 'pvp_lobby' || state.screen === 'ended') {
+      pvpSend({ type: 'leave' });
     }
   }
 
   function cleanupPvp() {
+    pvpClosingIntentionally = true;
     clearPvpTimers();
-    if (bc) { try { bc.close(); } catch (_) {} bc = null; }
-    if (conn) { try { conn.close(); } catch (_) {} conn = null; }
-    if (peer) { try { peer.destroy(); } catch (_) {} peer = null; }
-    pvpRole = null; pvpHostRetries = 0; pvpMenuOpen = false;
-    pvpRematchLocal = false; pvpRematchRemote = false; pvpOpponentLeft = false;
+    if (pvpWs) {
+      const ws = pvpWs;
+      pvpWs = null;
+      try { ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null; ws.close(1000, 'cleanup'); } catch (_) {}
+    }
+    pvpRole = null;
+    pvpCode = '';
+    pvpHostCodeRetries = 0;
+    pvpReconnectAttempts = 0;
+    pvpMenuOpen = false;
+    pvpRttMs = null;
+    pvpLastPingSentAt = 0;
+    pvpLastPongAt = 0;
+    pvpRematchLocal = false;
+    pvpRematchRemote = false;
+    pvpOpponentLeft = false;
+    pvpClosingIntentionally = false;
   }
 
   function pvpSend(msg) {
-    const isCtrl = msg && ['join', 'start_match', 'forfeit', 'rematch_request', 'rematch_start', 'opponent_left'].includes(msg.type);
-    if (state.mode !== 'pvp' && !isCtrl) return;
-    if (bc) { try { bc.postMessage(msg); } catch (_) {} }
-    if (conn && conn.open) { try { conn.send(msg); } catch (_) {} }
+    const isCtrl = msg && ['forfeit', 'defeated', 'leave', 'rematch_request', 'opponent_left'].includes(msg.type);
+    if (state.mode !== 'pvp' && !isCtrl) return false;
+    if (pvpWs && pvpWs.readyState === 1) {
+      try {
+        pvpWs.send(JSON.stringify(msg));
+        return true;
+      } catch (_) {}
+    }
     if (pvpRole === 'bot' && msg.type === 'send_monster') {
       state.rival.coreHp = Math.max(0, state.rival.coreHp - (Math.random() * 4 + 2));
       if (state.rival.coreHp <= 0 && (state.screen === 'playing' || state.screen === 'upgrade')) {
         finishGame(true, '對手中央核心已被你派出的怪物摧毀！');
       }
+      return true;
     }
+    return false;
+  }
+
+  function sendStateSnapshot() {
+    if (!isLivePvp()) return;
+    pvpSend({
+      type: 'state',
+      coreHp: state.coreHp,
+      maxCoreHp: state.maxCoreHp,
+      wave: state.wave,
+      soldiers: state.soldiers.length,
+      walls: countWalls(),
+      kills: state.kills
+    });
+  }
+
+  function startWsHeartbeat() {
+    if (pvpPingTimer) clearInterval(pvpPingTimer);
+    if (pvpWatchdogTimer) clearInterval(pvpWatchdogTimer);
+    pvpLastPongAt = Date.now();
+    pvpPingTimer = setInterval(() => {
+      if (pvpWs && pvpWs.readyState === 1) {
+        pvpLastPingSentAt = performance.now();
+        try { pvpWs.send('ping'); } catch (_) {}
+      }
+    }, PING_INTERVAL_MS);
+    pvpWatchdogTimer = setInterval(() => {
+      if (!isLivePvp() || pvpClosingIntentionally) return;
+      const shouldReconnect =
+        state.screen === 'pvp_lobby' ||
+        state.screen === 'playing' ||
+        state.screen === 'upgrade' ||
+        state.screen === 'paused';
+      if (!shouldReconnect) return;
+      if (!pvpWs || pvpWs.readyState === 2 || pvpWs.readyState === 3) {
+        scheduleWsReconnect();
+      } else if (pvpWs.readyState === 1 && pvpLastPongAt > 0 && Date.now() - pvpLastPongAt > PONG_STALE_MS) {
+        scheduleWsReconnect(true);
+      }
+    }, WATCHDOG_INTERVAL_MS);
+  }
+
+  function scheduleWsReconnect(forceReplace = false) {
+    if (!isLivePvp() || pvpClosingIntentionally || pvpOpponentLeft || !pvpCode) return;
+    if (pvpReconnectTimer) return;
+    if (state.screen === 'menu' || state.screen === 'exited') return;
+    if (pvpReconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+      if (state.screen === 'pvp_lobby') {
+        setPvpStatus('❌ 連線中斷，請重新建立或加入房間。');
+      }
+      return;
+    }
+    const delay = Math.min(4000, 500 * Math.pow(1.45, pvpReconnectAttempts));
+    pvpReconnectAttempts++;
+    if (state.screen === 'pvp_lobby') {
+      setPvpStatus(`🟡 連線中斷，正在自動重連（${pvpReconnectAttempts}/${MAX_RECONNECT_ATTEMPTS}）...`);
+    }
+    if (forceReplace && pvpWs) {
+      const dead = pvpWs;
+      pvpWs = null;
+      try { dead.onopen = dead.onmessage = dead.onerror = dead.onclose = null; dead.close(4001, 'stale'); } catch (_) {}
+    }
+    pvpReconnectTimer = setTimeout(() => {
+      pvpReconnectTimer = null;
+      if (!isLivePvp() || pvpClosingIntentionally || pvpOpponentLeft || !pvpCode) return;
+      connectRelaySocket(pvpCode, pvpRole, true);
+    }, delay);
+  }
+
+  function connectRelaySocket(code, role, isResume = false) {
+    if (pvpWs) {
+      const old = pvpWs;
+      pvpWs = null;
+      try { old.onopen = old.onmessage = old.onerror = old.onclose = null; old.close(1000, 'replace'); } catch (_) {}
+    }
+    const url = `${getRelayBaseUrl()}?code=${encodeURIComponent(code)}&role=${encodeURIComponent(role)}&sessionId=${encodeURIComponent(pvpSessionId)}${isResume ? '&resume=1' : ''}`;
+    let ws;
+    try {
+      ws = new WebSocket(url);
+    } catch (_) {
+      setPvpStatus('❌ 無法建立連線，請檢查網路。');
+      scheduleWsReconnect();
+      return;
+    }
+    pvpWs = ws;
+
+    ws.onopen = () => {
+      if (pvpWs !== ws) return;
+      pvpLastPongAt = Date.now();
+      pvpReconnectAttempts = 0;
+      startWsHeartbeat();
+      pvpLastPingSentAt = performance.now();
+      try { ws.send('ping'); } catch (_) {}
+    };
+
+    ws.onmessage = ev => {
+      if (pvpWs !== ws) return;
+      pvpLastPongAt = Date.now();
+      if (ev.data === 'pong') {
+        if (pvpLastPingSentAt > 0) {
+          pvpRttMs = Math.max(1, Math.round(performance.now() - pvpLastPingSentAt));
+        }
+        return;
+      }
+      if (typeof ev.data !== 'string') return;
+      let msg;
+      try { msg = JSON.parse(ev.data); } catch (_) { return; }
+      handlePvpMessage(msg);
+    };
+
+    ws.onerror = () => {
+      if (pvpWs !== ws) return;
+    };
+
+    ws.onclose = () => {
+      if (pvpWs !== ws) return;
+      pvpWs = null;
+      if (pvpClosingIntentionally || pvpOpponentLeft) return;
+      if (
+        state.screen === 'pvp_lobby' ||
+        state.screen === 'playing' ||
+        state.screen === 'upgrade' ||
+        state.screen === 'paused' ||
+        state.screen === 'ended'
+      ) {
+        scheduleWsReconnect();
+      }
+    };
   }
 
   function handlePvpMessage(msg) {
-    if (!msg || !msg.type) return;
+    if (!msg) return;
+    const t = msg.t || msg.type;
+    if (!t) return;
     const active = state.screen === 'playing' || state.screen === 'upgrade' || state.screen === 'paused';
-    if (msg.type === 'join' && pvpRole === 'host') {
-      if (state.screen === 'pvp_lobby') {
-        clearPvpTimers();
-        pvpSend({ type: 'start_match', code: pvpCode });
-        startMatch('pvp');
-      } else if (active && Date.now() - pvpMatchStartTime < 12000) {
-        pvpSend({ type: 'start_match', code: pvpCode });
+
+    if (t === '_ready') {
+      pvpReconnectAttempts = 0;
+      if (msg.role === 'host') {
+        setPvpStatus(
+          msg.resumed
+            ? `🟢 已恢復等待房間 ${pvpCode}，等待對手加入...`
+            : `🟢 房間 ${pvpCode} 已就緒！複製邀請連結或房碼給好友。`
+        );
+      } else {
+        setPvpStatus(`🟢 已進入房間 ${pvpCode}，準備開戰...`);
       }
-    } else if (msg.type === 'start_match' && pvpRole === 'guest' && state.screen === 'pvp_lobby') {
+    } else if (t === '_waiting_host') {
+      const sec = Math.max(1, Math.ceil((msg.graceMs || 90000) / 1000));
+      setPvpStatus(`🟡 房主切出畫面中，等待房主返回即可開戰（保留約 ${sec}s）...`);
+    } else if (t === '_start') {
+      clearTimeout(pvpReconnectTimer);
+      pvpReconnectTimer = null;
+      pvpReconnectAttempts = 0;
+      pvpOpponentLeft = false;
+      pvpRematchLocal = false;
+      pvpRematchRemote = false;
+      cleanRoomQueryParam();
+      startMatch('pvp', { seed: msg.seed });
+      if (msg.rematch) showToast('🔥 再戰開始！雙方已同步新種子。', 1800);
+      else showToast('⚔️ 對手已加入，對戰開始！', 1800);
+      sendStateSnapshot();
+    } else if (t === '_resumed') {
+      pvpReconnectAttempts = 0;
+      state.rival.reconnecting = false;
+      if (active) {
+        showToast('🟢 已重新連回對戰！', 1500);
+        sendStateSnapshot();
+      }
+    } else if (t === '_peer_reconnecting') {
+      state.rival.reconnecting = true;
+      state.rival.reconnectUntil = Date.now() + (msg.graceMs || 20000);
+      showToast('⚠️ 對手網路不穩，等待重連中...', 2000);
+    } else if (t === '_peer_reconnected') {
+      state.rival.reconnecting = false;
+      showToast('🟢 對手已重新連線！', 1600);
+      sendStateSnapshot();
+    } else if (t === '_peer_disconnected') {
+      pvpOpponentLeft = true;
+      state.rival.reconnecting = false;
+      if (active) finishGame(true, `${msg.reason || '對手已斷線'}，你自動獲勝！`);
+    } else if (t === '_error') {
+      if (msg.code === 'room-in-use' && pvpRole === 'host' && state.screen === 'pvp_lobby' && pvpHostCodeRetries < MAX_HOST_CODE_RETRIES) {
+        pvpHostCodeRetries++;
+        pvpCode = String(1000 + Math.floor(Math.random() * 9000));
+        document.getElementById('host-code-text').textContent = pvpCode;
+        setPvpStatus(`🔄 房碼重複，重新建立房間 ${pvpCode}...`);
+        connectRelaySocket(pvpCode, 'host', false);
+        return;
+      }
+      pvpClosingIntentionally = true;
       clearPvpTimers();
-      startMatch('pvp');
-    } else if (msg.type === 'state' && state.mode === 'pvp') {
-      state.rival.coreHp = msg.coreHp;
-      state.rival.wave = msg.wave;
-    } else if (msg.type === 'send_monster' && state.mode === 'pvp' && active) {
+      setPvpStatus(`⚠️ ${msg.message || '連線失敗，請稍後再試。'}`);
+      if (state.screen === 'pvp_lobby' && pvpRole === 'join') {
+        document.getElementById('pvp-choice-view').classList.remove('hidden');
+        document.getElementById('pvp-host-view').classList.add('hidden');
+      }
+      pvpRole = null;
+      pvpClosingIntentionally = false;
+    } else if (t === 'state' && state.mode === 'pvp') {
+      state.rival.coreHp = Number(msg.coreHp) || 0;
+      state.rival.maxCoreHp = Math.max(1, Number(msg.maxCoreHp) || 100);
+      state.rival.wave = Number(msg.wave) || 1;
+      state.rival.soldiers = Number(msg.soldiers) || 0;
+      state.rival.walls = Number(msg.walls) || 0;
+      state.rival.kills = Number(msg.kills) || 0;
+      state.rival.reconnecting = false;
+    } else if (t === 'send_monster' && state.mode === 'pvp' && active) {
       spawnEnemy(msg.kind, true);
-    } else if (msg.type === 'defeated' && state.mode === 'pvp' && active) {
-      finishGame(true, `對手落敗（${msg.reason}）！你贏得勝利！`);
-    } else if (msg.type === 'forfeit' && state.mode === 'pvp' && active) {
+      pulseRivalIncoming(msg.kind);
+    } else if (t === 'defeated' && state.mode === 'pvp' && active) {
+      finishGame(true, `對手落敗（${msg.reason || '中央核心被毀'}）！你贏得勝利！`);
+    } else if (t === 'forfeit' && state.mode === 'pvp' && active) {
       pvpOpponentLeft = true;
       finishGame(true, `${msg.reason || '對手已退出對戰'}，你自動獲勝！`);
-    } else if (msg.type === 'opponent_left' && state.mode === 'pvp') {
+    } else if (t === 'opponent_left' && state.mode === 'pvp') {
       pvpOpponentLeft = true;
+      state.rival.reconnecting = false;
       if (state.screen === 'ended') {
         document.getElementById('btn-play-again').textContent = '返回 PvP 大廳';
         showToast('對手已離開房間', 2000);
       }
-    } else if (msg.type === 'rematch_request' && isLivePvp() && state.screen === 'ended') {
+    } else if (t === 'rematch_request' && isLivePvp() && state.screen === 'ended') {
       pvpRematchRemote = true;
-      if (pvpRematchLocal) {
-        pvpSend({ type: 'rematch_start', code: pvpCode });
-        startMatch('pvp');
-      } else {
+      if (!pvpRematchLocal) {
         document.getElementById('btn-play-again').textContent = '接受對手再戰！';
         showToast('對手邀請再戰一局！', 2200);
       }
-    } else if (msg.type === 'rematch_start' && isLivePvp() && state.screen === 'ended') {
-      startMatch('pvp');
     }
   }
 
@@ -3517,65 +3864,67 @@
     cleanupPvp();
     state.mode = 'pvp';
     pvpRole = 'host';
+    pvpHostCodeRetries = 0;
     pvpCode = String(1000 + Math.floor(Math.random() * 9000));
     document.getElementById('pvp-choice-view').classList.add('hidden');
     document.getElementById('pvp-host-view').classList.remove('hidden');
     document.getElementById('host-code-text').textContent = pvpCode;
-    setPvpStatus(`🟡 正在連線註冊房間 ${pvpCode}...`);
-
-    if ('BroadcastChannel' in window) {
-      bc = new BroadcastChannel('drop_defence_v2_' + pvpCode);
-      bc.onmessage = ev => handlePvpMessage(ev.data);
-    }
-    if (typeof Peer === 'undefined') {
-      setPvpStatus(`同瀏覽器雙分頁可用 ${pvpCode} 直連。`);
-      return;
-    }
-    try {
-      peer = new Peer('drop-defence-v2-' + pvpCode, PEER_CONFIG);
-      peer.on('open', () => setPvpStatus(`🟢 跨裝置房間已就緒！對手可輸入 ${pvpCode} 加入。`));
-      peer.on('connection', c => {
-        conn = c;
-        c.on('open', () => { c.send({ type: 'start_match', code: pvpCode }); if (state.screen === 'pvp_lobby') startMatch('pvp'); });
-        c.on('data', d => handlePvpMessage(d));
-        c.on('close', () => {
-          pvpOpponentLeft = true;
-          if (isLivePvp() && (state.screen === 'playing' || state.screen === 'upgrade')) finishGame(true, '對手已斷線，你自動獲勝！');
-        });
-      });
-      peer.on('error', err => setPvpStatus(`⚠️ PeerJS (${err.type || 'err'})：同瀏覽器雙分頁仍可用 ${pvpCode} 直連。`));
-    } catch (_) {}
+    setPvpStatus(`🟡 正在建立線上房間 ${pvpCode}...`);
+    connectRelaySocket(pvpCode, 'host', false);
   }
 
-  function joinPvpRoom() {
-    const code = document.getElementById('join-code-input').value.trim();
-    if (!/^\d{4}$/.test(code)) { setPvpStatus('請輸入正確的 4 位數字房碼。'); return; }
+  function joinPvpRoom(overrideCode = null) {
+    const inputEl = document.getElementById('join-code-input');
+    const raw = overrideCode !== null ? overrideCode : inputEl.value;
+    const code = normalizeRoomCode(raw);
+    inputEl.value = code;
+    if (!/^\d{4}$/.test(code)) {
+      setPvpStatus('請輸入正確的 4 位數字房碼。');
+      return;
+    }
     cleanupPvp();
     state.mode = 'pvp';
-    pvpRole = 'guest';
+    pvpRole = 'join';
     pvpCode = code;
     setPvpStatus(`🔄 正在連線至房間 ${code}...`);
+    connectRelaySocket(code, 'join', false);
+  }
 
-    if ('BroadcastChannel' in window) {
-      bc = new BroadcastChannel('drop_defence_v2_' + code);
-      bc.onmessage = ev => handlePvpMessage(ev.data);
-      bc.postMessage({ type: 'join', code });
-      setTimeout(() => { if (bc && state.screen === 'pvp_lobby') bc.postMessage({ type: 'join', code }); }, 400);
+  function copyTextFallback(text, okMsg) {
+    const done = () => showToast(okMsg, 2000);
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard.writeText(text).then(done).catch(() => fallbackExecCopy(text, done));
+    } else {
+      fallbackExecCopy(text, done);
     }
-    if (typeof Peer === 'undefined') return;
+  }
+
+  function fallbackExecCopy(text, done) {
     try {
-      peer = new Peer(PEER_CONFIG);
-      peer.on('open', () => {
-        conn = peer.connect('drop-defence-v2-' + code, { reliable: true, serialization: 'json' });
-        conn.on('open', () => conn.send({ type: 'join', code }));
-        conn.on('data', d => handlePvpMessage(d));
-        conn.on('close', () => {
-          pvpOpponentLeft = true;
-          if (isLivePvp() && (state.screen === 'playing' || state.screen === 'upgrade')) finishGame(true, '房主已斷線，你自動獲勝！');
-        });
-      });
-      peer.on('error', err => setPvpStatus(`⚠️ 無法連上跨裝置房間 ${code}（${err.type || 'err'}）。`));
-    } catch (_) {}
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      done();
+    } catch (_) {
+      showToast('請手動複製：' + text, 2600);
+    }
+  }
+
+  function copyInviteLink() {
+    if (!pvpCode) return;
+    const url = `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(pvpCode)}`;
+    copyTextFallback(url, '✅ 已複製邀請連結！傳給好友點擊即可開戰');
+  }
+
+  function copyRoomCode() {
+    if (!pvpCode) return;
+    copyTextFallback(pvpCode, `✅ 已複製房碼 ${pvpCode}`);
   }
 
   function startBotPvp() {
@@ -3585,6 +3934,37 @@
     showToast('PvP 模擬對戰開始！擊殺怪物會傳送給 AI 對手。', 2000);
   }
 
+  function checkAutoJoinFromUrl() {
+    try {
+      const room = normalizeRoomCode(new URLSearchParams(window.location.search).get('room'));
+      if (/^\d{4}$/.test(room)) {
+        sfx.unlock();
+        hideAllModals();
+        state.screen = 'pvp_lobby';
+        document.getElementById('pvp-choice-view').classList.remove('hidden');
+        document.getElementById('pvp-host-view').classList.add('hidden');
+        document.getElementById('join-code-input').value = room;
+        document.getElementById('modal-pvp').classList.remove('hidden');
+        joinPvpRoom(room);
+      }
+    } catch (_) {}
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && isLivePvp() && !pvpClosingIntentionally && !pvpOpponentLeft) {
+      if (!pvpWs || pvpWs.readyState !== 1) scheduleWsReconnect();
+      else {
+        pvpLastPingSentAt = performance.now();
+        try { pvpWs.send('ping'); } catch (_) { scheduleWsReconnect(true); }
+      }
+    }
+  });
+  window.addEventListener('online', () => {
+    if (isLivePvp() && !pvpClosingIntentionally && !pvpOpponentLeft && (!pvpWs || pvpWs.readyState !== 1)) {
+      pvpReconnectAttempts = 0;
+      scheduleWsReconnect();
+    }
+  });
   window.addEventListener('beforeunload', () => notifyPvpLeaving());
 
   // =========================================================
@@ -3652,7 +4032,12 @@
     setPvpStatus(''); document.getElementById('modal-pvp').classList.remove('hidden');
   });
   document.getElementById('btn-host-room').addEventListener('click', hostPvpRoom);
-  document.getElementById('btn-join-room').addEventListener('click', joinPvpRoom);
+  document.getElementById('btn-join-room').addEventListener('click', () => joinPvpRoom());
+  document.getElementById('join-code-input').addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); joinPvpRoom(); }
+  });
+  document.getElementById('btn-copy-invite').addEventListener('click', copyInviteLink);
+  document.getElementById('btn-copy-code').addEventListener('click', copyRoomCode);
   document.getElementById('btn-pvp-bot').addEventListener('click', startBotPvp);
   document.getElementById('btn-pvp-back').addEventListener('click', returnToMenu);
   document.getElementById('btn-pause').addEventListener('click', () => {
@@ -3677,7 +4062,7 @@
   document.getElementById('btn-end-menu').addEventListener('click', returnToMenu);
   document.getElementById('btn-play-again').addEventListener('click', () => {
     if (isLivePvp()) {
-      if (pvpOpponentLeft || (!bc && (!conn || !conn.open))) {
+      if (pvpOpponentLeft || !pvpWs || pvpWs.readyState !== 1) {
         cleanupPvp(); hideAllModals(); state.screen = 'pvp_lobby';
         document.getElementById('pvp-choice-view').classList.remove('hidden');
         document.getElementById('pvp-host-view').classList.add('hidden');
@@ -3685,8 +4070,9 @@
       } else {
         pvpRematchLocal = true;
         pvpSend({ type: 'rematch_request', code: pvpCode });
-        if (pvpRematchRemote) { pvpSend({ type: 'rematch_start', code: pvpCode }); startMatch('pvp'); }
-        else document.getElementById('btn-play-again').textContent = '等待對手同意再戰...';
+        document.getElementById('btn-play-again').textContent = pvpRematchRemote
+          ? '正在同步開局...'
+          : '等待對手同意再戰...';
       }
     } else {
       startMatch(state.mode);
@@ -3791,7 +4177,7 @@
       syncTimer += dt;
       if (syncTimer >= 0.35) {
         syncTimer = 0;
-        pvpSend({ type: 'state', coreHp: state.coreHp, wave: state.wave });
+        sendStateSnapshot();
       }
     }
 
@@ -5359,6 +5745,7 @@
   window.addEventListener('resize', () => { computeLayout(); syncPixiBg(); });
   computeLayout();
   initPixiRenderer();
+  checkAutoJoinFromUrl();
   requestAnimationFrame(mainLoop);
 })();
 </script>
