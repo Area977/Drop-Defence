@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
 <title>Drop Defence — 方塊築城 × 士兵塔防 Roguelite</title>
 <script src="https://cdn.jsdelivr.net/npm/pixi.js@8/dist/pixi.min.js" onerror="var s=document.createElement('script');s.src='https://unpkg.com/pixi.js@8/dist/pixi.min.js';document.head.appendChild(s);"></script>
+<script src="scripts/hd2d-sprites.js"></script>
+<script src="scripts/hd2d-backdrop.js"></script>
+<script src="scripts/hd2d-shader.js"></script>
 <style>
   :root {
     --bg-deep: #0e1020;
@@ -65,7 +68,7 @@
     right: 10px;
     display: flex;
     justify-content: space-between;
-    align-items: center;
+    align-items: flex-start;
     gap: 6px;
     z-index: 20;
     pointer-events: none;
@@ -78,41 +81,45 @@
     flex-wrap: wrap;
     pointer-events: auto;
   }
+  #hud-top > .hud-group:last-child {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+  }
 
   .badge {
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    padding: 5px 10px;
-    border-radius: 7px;
-    background: rgba(14, 17, 30, 0.88);
-    border: 1.5px solid rgba(201, 157, 78, 0.55);
+    padding: 5px 11px;
+    border-radius: 5px;
+    background: linear-gradient(180deg, rgba(28, 32, 54, 0.94) 0%, rgba(13, 16, 29, 0.96) 100%);
+    border: 1.5px solid rgba(201, 157, 78, 0.72);
     font-size: 12px;
     font-weight: 800;
-    letter-spacing: 0.3px;
-    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.5);
+    letter-spacing: 0.4px;
+    box-shadow: inset 0 1px 0 rgba(255, 232, 165, 0.25), inset 0 -2px 0 rgba(0, 0, 0, 0.55), 0 4px 12px rgba(0, 0, 0, 0.65);
   }
-  .badge-gold { color: var(--gold); border-color: rgba(255, 216, 77, 0.65); }
-  .badge-cyan { color: var(--cyan); border-color: rgba(75, 232, 255, 0.55); }
-  .badge-red { color: #ff7b88; border-color: rgba(255, 69, 88, 0.65); }
-  .badge-emerald { color: var(--emerald); border-color: rgba(68, 229, 140, 0.55); }
+  .badge-gold { color: var(--gold); border-color: rgba(244, 210, 125, 0.82); }
+  .badge-cyan { color: #8af4ff; border-color: rgba(107, 240, 255, 0.68); }
+  .badge-red { color: #ff8594; border-color: rgba(255, 75, 95, 0.78); }
+  .badge-emerald { color: #6ef5aa; border-color: rgba(84, 235, 146, 0.72); }
 
   .icon-btn {
     width: 34px;
     height: 34px;
-    border-radius: 8px;
-    border: 1.5px solid rgba(201, 157, 78, 0.65);
-    background: rgba(18, 22, 38, 0.9);
-    color: var(--text);
+    border-radius: 6px;
+    border: 1.5px solid rgba(201, 157, 78, 0.78);
+    background: linear-gradient(180deg, rgba(34, 39, 64, 0.94) 0%, rgba(16, 19, 34, 0.96) 100%);
+    color: var(--brass-bright);
     font-size: 15px;
     font-weight: 700;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.5);
+    box-shadow: inset 0 1px 0 rgba(255, 232, 165, 0.26), inset 0 -2px 0 rgba(0, 0, 0, 0.6), 0 4px 10px rgba(0, 0, 0, 0.62);
   }
-  .icon-btn:active { transform: scale(0.93); }
+  .icon-btn:active { transform: translateY(1px) scale(0.93); }
 
   /* Next Piece Mini Preview (Top-Right under HUD) */
   #next-box {
@@ -120,12 +127,13 @@
     top: max(50px, calc(env(safe-area-inset-top) + 44px));
     right: 10px;
     z-index: 18;
-    background: rgba(14, 17, 30, 0.84);
-    border: 1.5px solid rgba(201, 157, 78, 0.55);
-    border-radius: 8px;
-    padding: 4px 6px;
+    background: linear-gradient(180deg, rgba(24, 29, 48, 0.92) 0%, rgba(12, 15, 27, 0.95) 100%);
+    border: 1.5px solid rgba(201, 157, 78, 0.72);
+    border-radius: 6px;
+    padding: 5px 7px;
     text-align: center;
     pointer-events: none;
+    box-shadow: inset 0 1px 0 rgba(255, 232, 165, 0.22), 0 4px 12px rgba(0, 0, 0, 0.65);
   }
   #next-box .lbl {
     font-size: 10px;
@@ -326,7 +334,7 @@
     bottom: 0;
     z-index: 24;
     padding: 6px 8px max(10px, env(safe-area-inset-bottom));
-    background: linear-gradient(180deg, rgba(11, 13, 25, 0) 0%, rgba(11, 13, 25, 0.88) 18%, rgba(10, 12, 22, 0.97) 100%);
+    background: linear-gradient(180deg, rgba(10, 12, 22, 0) 0%, rgba(10, 12, 24, 0.72) 24%, rgba(8, 10, 20, 0.92) 100%);
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -350,37 +358,38 @@
     align-items: center;
     gap: 6px;
     padding: 6px 8px;
-    border-radius: 10px;
-    background: linear-gradient(180deg, #252b42 0%, #171b2d 100%);
-    border: 2px solid #596385;
+    border-radius: 6px;
+    background: linear-gradient(180deg, #232942 0%, #14182b 100%);
+    border: 1.5px solid #485275;
     color: var(--text);
     cursor: grab;
     touch-action: none;
-    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.55);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 -2px 0 rgba(0, 0, 0, 0.55), 0 4px 12px rgba(0, 0, 0, 0.65);
     transition: transform 0.08s ease, border-color 0.12s ease, box-shadow 0.12s ease, opacity 0.12s ease;
   }
   .shop-card:active { cursor: grabbing; transform: scale(0.96); }
   .shop-card.affordable {
     border-color: var(--brass);
-    background: linear-gradient(180deg, #2e344f 0%, #1b2036 100%);
+    background: linear-gradient(180deg, #2d3350 0%, #181d33 100%);
+    box-shadow: inset 0 1px 0 rgba(255, 232, 165, 0.28), inset 0 -2px 0 rgba(0, 0, 0, 0.6), 0 4px 12px rgba(0, 0, 0, 0.7);
   }
   .shop-card.selected, .shop-card.dragging {
     border-color: var(--emerald);
-    box-shadow: 0 0 14px rgba(68, 229, 140, 0.6);
+    box-shadow: 0 0 14px rgba(68, 229, 140, 0.65), inset 0 1px 0 rgba(160, 255, 200, 0.35);
     transform: translateY(-2px);
   }
   .shop-card.disabled {
-    opacity: 0.45;
+    opacity: 0.44;
     filter: grayscale(0.45);
   }
   .shop-icon {
-    width: 34px;
-    height: 34px;
+    width: 36px;
+    height: 36px;
     flex-shrink: 0;
     image-rendering: pixelated;
-    border-radius: 6px;
-    background: rgba(10, 12, 22, 0.65);
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 4px;
+    background: radial-gradient(circle at 50% 45%, rgba(44, 54, 92, 0.75), rgba(10, 12, 22, 0.92));
+    border: 1px solid rgba(201, 157, 78, 0.42);
   }
   .shop-info {
     display: flex;
@@ -429,10 +438,10 @@
 
   .stone-btn {
     position: relative;
-    border: 2.5px solid #222634;
-    border-radius: 14px;
-    background: linear-gradient(180deg, #6e7890 0%, #4d5569 52%, #394052 100%);
-    box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.28), inset 0 -4px 0 rgba(0, 0, 0, 0.38), 0 5px 12px rgba(0, 0, 0, 0.65);
+    border: 2px solid #8a6c3a;
+    border-radius: 10px;
+    background: linear-gradient(180deg, #3c4666 0%, #272e47 52%, #191e33 100%);
+    box-shadow: inset 0 2px 0 rgba(214, 228, 255, 0.24), inset 0 -4px 0 rgba(8, 10, 20, 0.65), 0 6px 14px rgba(0, 0, 0, 0.72);
     color: #fff;
     cursor: pointer;
     touch-action: none;
@@ -446,7 +455,7 @@
   }
   .stone-btn:active, .stone-btn.pressed {
     transform: translateY(3px) scale(0.95);
-    filter: brightness(1.24) drop-shadow(0 0 10px rgba(255, 216, 77, 0.72));
+    filter: brightness(1.26) drop-shadow(0 0 10px rgba(255, 216, 77, 0.72));
   }
 
   /* Tall, Large D-pad Slabs (Inverted 品) */
@@ -458,16 +467,16 @@
     margin-bottom: 14px;
   }
   .dpad-btn .arrow {
-    font-size: 28px;
+    font-size: 26px;
     line-height: 1;
-    color: #ff5868;
-    text-shadow: 0 2px 0 #4d141c, 0 0 8px rgba(255, 88, 104, 0.45);
+    color: #f4d27d;
+    text-shadow: 0 2px 0 #1f1408, 0 0 8px rgba(244, 210, 125, 0.45);
   }
   .dpad-btn .sub {
     font-size: 10px;
     font-weight: 800;
-    color: #dce3f5;
-    opacity: 0.85;
+    color: #cfd9f2;
+    opacity: 0.9;
   }
 
   /* Right Cluster: Rotate & Hard Drop */
@@ -477,12 +486,13 @@
   }
   #ctrl-rot {
     border-radius: 50%;
-    background: linear-gradient(180deg, #747d96 0%, #50586e 55%, #3a4054 100%);
+    background: linear-gradient(180deg, #434d70 0%, #2a314c 55%, #1a1f36 100%);
+    border-color: #c99d4e;
     margin-bottom: 0;
   }
   #ctrl-drop {
-    background: linear-gradient(180deg, #4f6c8a 0%, #354c66 55%, #24354a 100%);
-    border-color: #203247;
+    background: linear-gradient(180deg, #274f6e 0%, #1a364f 55%, #102336 100%);
+    border-color: #4be8ff;
     margin-bottom: 16px;
   }
   .act-btn .ico {
@@ -524,11 +534,11 @@
     width: min(460px, 94vw);
     max-height: 90vh;
     overflow-y: auto;
-    background: var(--panel-bg);
+    background: linear-gradient(180deg, rgba(24, 28, 48, 0.96) 0%, rgba(12, 15, 28, 0.98) 100%);
     border: 2px solid var(--brass);
-    border-radius: 16px;
+    border-radius: 10px;
     padding: 20px 18px;
-    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.8);
+    box-shadow: inset 0 1px 0 rgba(255, 232, 165, 0.35), 0 0 0 1px rgba(10, 12, 22, 0.9), 0 20px 56px rgba(0, 0, 0, 0.85);
     text-align: center;
   }
   .modal-card h1 {
@@ -723,6 +733,8 @@
   .hidden { display: none !important; }
 
   @media (max-width: 600px) {
+    .badge { padding: 4px 7px; font-size: 11px; }
+    .icon-btn { width: 30px; height: 30px; font-size: 13px; }
     .shop-card { padding: 5px 5px; gap: 4px; }
     .shop-icon { width: 28px; height: 28px; }
     .shop-name { font-size: 11px; }
@@ -854,7 +866,7 @@
   <div id="modal-menu" class="modal-backdrop">
     <div class="modal-card">
       <h1>DROP DEFENCE</h1>
-      <p class="subtitle">方塊築城 × 士兵塔防 · <span style="color:#6bf0ff;font-weight:800;">PixiJS WebGL</span></p>
+      <p class="subtitle">方塊築城 × 士兵塔防 · <span style="color:#6bf0ff;font-weight:800;">HD-2D 像素要塞 · WebGL2</span></p>
       <div class="rule-grid">
         <div class="rule-box">
           <div class="rule-viz"><span>🧱</span><span class="arr">⬇</span><span>🏰</span></div>
@@ -1399,34 +1411,41 @@
     ]
   };
 
+  const hd2dPack = window.DD_HD2D_SPRITES ? window.DD_HD2D_SPRITES.createSpritePack() : null;
+
   const unitSprites = {};
   for (const k of ['archer', 'gunner', 'bomber', 'mage']) {
-    unitSprites[k] = renderPixelMatrix(SPRITE_MATRICES[k], 2);
+    unitSprites[k] = hd2dPack ? hd2dPack.units[k].icon : renderPixelMatrix(SPRITE_MATRICES[k], 2);
   }
-  const coreSprite = renderPixelMatrix(SPRITE_MATRICES.core, 3);
+  const coreSprite = hd2dPack ? hd2dPack.coreBase : renderPixelMatrix(SPRITE_MATRICES.core, 3);
 
   const enemySprites = {};
   const enemyWhiteSprites = {};
   const enemyDeathSprites = {};
   for (const k of Object.keys(ENEMY_DEFS)) {
-    enemySprites[k] = SPRITE_MATRICES[k].map(m => renderPixelMatrix(m, 2));
-    enemyWhiteSprites[k] = SPRITE_MATRICES[k].map(m => renderPixelMatrix(m, 2, true));
-    enemyDeathSprites[k] = buildDeathFrames(SPRITE_MATRICES[k][0], 2);
+    enemySprites[k] = hd2dPack ? hd2dPack.enemies[k] : SPRITE_MATRICES[k].map(m => renderPixelMatrix(m, 2));
+    enemyWhiteSprites[k] = hd2dPack ? hd2dPack.enemiesWhite[k] : SPRITE_MATRICES[k].map(m => renderPixelMatrix(m, 2, true));
+    enemyDeathSprites[k] = hd2dPack ? hd2dPack.enemyDeaths[k] : buildDeathFrames(SPRITE_MATRICES[k][0], 2);
   }
 
   // Paint crisp pixel icons onto Shop Cards
   document.querySelectorAll('.shop-card').forEach(card => {
     const u = card.dataset.unit;
     const ic = card.querySelector('.shop-icon');
+    ic.width = 48;
+    ic.height = 48;
     const ictx = ic.getContext('2d');
     ictx.imageSmoothingEnabled = false;
-    ictx.clearRect(0, 0, 32, 32);
-    ictx.drawImage(unitSprites[u], 0, 0, 32, 32);
+    ictx.clearRect(0, 0, 48, 48);
+    ictx.drawImage(unitSprites[u], 0, 0, 48, 48);
   });
 
   // Auto-Tiling Hue-Shifted Castle Masonry Atlas (16 bitmask connectivity x 4 detail variants!)
   const wallTileCache = new Map();
   function createWallTileVariant(mask = 0, variant = 0) {
+    if (hd2dPack && hd2dPack.createWallTileVariant) {
+      return hd2dPack.createWallTileVariant(mask, variant);
+    }
     const hasTop = !!(mask & 1), hasBot = !!(mask & 2), hasLeft = !!(mask & 4), hasRight = !!(mask & 8);
     const c = document.createElement('canvas');
     c.width = 32; c.height = 32;
@@ -1605,6 +1624,9 @@
     hitStop: 0,
     coreDamageVignette: 0,
     coreHitFlash: 0,
+    gpuShock: { x: 0.5, y: 0.5, radius: 0, strength: 0 },
+    lightningFlash: 0,
+    lightningCd: 7,
 
     grid: emptyGrid(),
     active: null,
@@ -1820,12 +1842,34 @@
     if (typeof syncPixiBg === 'function') syncPixiBg();
   }
 
+  let backdropLayers = null;
+  let currentBiomeId = '';
+
+  function refreshBiomeIfNeeded() {
+    if (!window.DD_HD2D_BACKDROP || !layout || !layout.w) return;
+    const b = window.DD_HD2D_BACKDROP.getBiomeForWave(state.wave);
+    if (b.id !== currentBiomeId) {
+      bakeBackgroundCache();
+      if (typeof syncPixiBg === 'function') syncPixiBg();
+    }
+  }
+
   function bakeBackgroundCache() {
     bgCache = document.createElement('canvas');
     bgCache.width = layout.w;
     bgCache.height = layout.h;
     const g = bgCache.getContext('2d');
     g.imageSmoothingEnabled = false;
+
+    if (window.DD_HD2D_BACKDROP) {
+      backdropLayers = window.DD_HD2D_BACKDROP.bakeBackdropLayers(layout, COLS, ROWS, state.wave);
+      currentBiomeId = backdropLayers.biome.id;
+      g.drawImage(backdropLayers.sky, 0, 0);
+      g.drawImage(backdropLayers.far, 0, 0);
+      g.drawImage(backdropLayers.mid, 0, 0);
+      g.drawImage(backdropLayers.ground, 0, 0);
+      return;
+    }
     const { w, h, bx, by, bw, bh, cell } = layout;
     const groundY = by + bh;
 
@@ -1977,8 +2021,16 @@
   function spawnMuzzleFlash(x, y, ang, color = '#ffe88a', size = 14, life = 0.09) {
     state.muzzleFlashes.push({ x, y, ang, color, size, life, maxLife: life });
   }
+  function triggerGpuShockwave(worldX, worldY, strength = 0.85) {
+    const sp = worldToScreen(worldX, worldY);
+    state.gpuShock.x = Math.max(0, Math.min(1, sp.x / Math.max(1, layout.w)));
+    state.gpuShock.y = Math.max(0, Math.min(1, sp.y / Math.max(1, layout.h)));
+    state.gpuShock.radius = 0.02;
+    state.gpuShock.strength = Math.max(state.gpuShock.strength, strength);
+  }
   function spawnFireball(x, y, maxR = 46) {
     state.fireballs.push({ x, y, r: 8, maxR, life: 0.40, maxLife: 0.40 });
+    triggerGpuShockwave(x, y, maxR >= 50 ? 0.95 : 0.65);
   }
   function spawnSlash(x, y, color = '#ff3850', size = 18) {
     state.slashFx.push({ x, y, color, size, ang: (Math.random() - 0.5) * 1.4, life: 0.24, maxLife: 0.24 });
@@ -2115,12 +2167,14 @@
   }
 
   function collides(matrix, x, y) {
+    const iy = Math.floor(y);
+    const ix = Math.floor(x);
     for (let r = 0; r < matrix.length; r++) {
       for (let c = 0; c < matrix[r].length; c++) {
         if (!matrix[r][c]) continue;
-        const nx = x + c, ny = y + r;
+        const nx = ix + c, ny = iy + r;
         if (nx < 0 || nx >= COLS || ny >= ROWS) return true;
-        if (ny >= 0 && (state.grid[ny][nx] || isCoreCell(ny, nx))) return true;
+        if (ny >= 0 && state.grid[ny] && (state.grid[ny][nx] || isCoreCell(ny, nx))) return true;
       }
     }
     return false;
@@ -2177,7 +2231,10 @@
 
   function getGhostY() {
     if (!state.active) return 0;
-    let gy = state.active.y;
+    if (state.active.slamming && typeof state.active.slamTargetY === 'number') {
+      return state.active.slamTargetY;
+    }
+    let gy = Math.floor(state.active.y);
     while (!collides(state.active.matrix, state.active.x, gy + 1)) gy++;
     return gy;
   }
@@ -3017,6 +3074,7 @@
     for (const s of state.soldiers) {
       const def = UNIT_DEFS[s.type];
       if (s.recoil > 0) s.recoil = Math.max(0, s.recoil - dt * 24);
+      if (s.attackAnim > 0) s.attackAnim = Math.max(0, s.attackAnim - dt);
       if (s.hitFlash > 0) s.hitFlash = Math.max(0, s.hitFlash - dt);
       s.targetPos = null;
 
@@ -3101,6 +3159,7 @@
       if (s.fireCd > 0) continue;
       s.fireCd = def.cd;
       s.recoil = 4.5;
+      s.attackAnim = Math.min(0.24, Math.max(0.12, def.cd * 0.45));
 
       const baseDmg = def.dmg * lvDmg * u.allDmg;
 
@@ -3288,10 +3347,13 @@
     state.wave += 1;
     state.waveTimer = WAVE_DURATION;
     addGold(25);
-    showToast(`⚔️ 第 ${state.wave} 波來襲！獎勵 +25G`, 1800);
+    refreshBiomeIfNeeded();
+    const bName = window.DD_HD2D_BACKDROP ? ` · ${window.DD_HD2D_BACKDROP.getBiomeForWave(state.wave).name}` : '';
+    showToast(`⚔️ 第 ${state.wave} 波來襲${bName}！獎勵 +25G`, 1800);
 
     if (state.wave % 5 === 0) {
       spawnEnemy('boss');
+      triggerGpuShockwave(layout.coreX, layout.coreY, 0.9);
       showToast('☠️ 警告！攻城巨魔 Boss 登場！', 2400);
     }
     if (state.mode === 'solo' && state.wave % 2 === 0) {
@@ -3445,7 +3507,10 @@
   }
 
   function updateHUD() {
-    document.getElementById('wave-badge').textContent = state.mode === 'solo' ? `Wave ${state.wave}/${SOLO_MAX_WAVES}` : `Wave ${state.wave}`;
+    const biomeTag = window.DD_HD2D_BACKDROP ? ` · ${window.DD_HD2D_BACKDROP.getBiomeForWave(state.wave).name}` : '';
+    document.getElementById('wave-badge').textContent = state.mode === 'solo'
+      ? `W${state.wave}/${SOLO_MAX_WAVES}${biomeTag}`
+      : `W${state.wave}${biomeTag}`;
     document.getElementById('gold-badge').textContent = `💰 ${state.gold}G`;
     const pct = Math.round((state.coreHp / state.maxCoreHp) * 100);
     const coreEl = document.getElementById('core-badge');
@@ -4097,6 +4162,20 @@
     if (state.coreHitFlash > 0) state.coreHitFlash = Math.max(0, state.coreHitFlash - dt);
     if (state.coreDamageVignette > 0) state.coreDamageVignette = Math.max(0, state.coreDamageVignette - dt * 1.4);
     if (state.overchargeTimer > 0) state.overchargeTimer = Math.max(0, state.overchargeTimer - dt);
+    if (state.gpuShock.strength > 0) {
+      state.gpuShock.radius += dt * 1.35;
+      state.gpuShock.strength = Math.max(0, state.gpuShock.strength - dt * 1.85);
+    }
+    if (state.lightningFlash > 0) {
+      state.lightningFlash = Math.max(0, state.lightningFlash - dt * 3.8);
+    }
+    if (backdropLayers && backdropLayers.biome && backdropLayers.biome.lightning) {
+      state.lightningCd -= dt;
+      if (state.lightningCd <= 0) {
+        state.lightningFlash = 0.85;
+        state.lightningCd = 5.5 + Math.random() * 8.5;
+      }
+    }
 
     if (state.screen !== 'playing') return;
 
@@ -4938,22 +5017,43 @@
   }
 
   // =========================================================
-  // 14. PIXIJS v8 WEBGL2 HD-2D GPU RENDERER (WITH OPTICAL BLOOM)
+  // 14. PIXIJS v8 WEBGL2 HD-2D GPU RENDERER (PARALLAX + SHADER + BLOOM)
   // =========================================================
   const pixiState = {
     ready: false,
     app: null,
     world: null,
-    bgSprite: null,
-    bgTex: null,
+    skySprite: null,
+    skyTex: null,
+    moonHaloSpr: null,
+    moonSpr: null,
+    skyFxGfx: null,
+    farContainer: null,
+    farSprite: null,
+    farTex: null,
+    cloudLayer: null,
+    cloudSprs: [],
+    airshipSpr: null,
+    midSprite: null,
+    midTex: null,
+    mistGfx: null,
+    groundSprite: null,
+    groundTex: null,
+    portalLeftSpr: null,
+    portalRightSpr: null,
     parallaxGfx: null,
     wallLayer: null,
+    crackLayer: null,
     wallGfx: null,
     coreGfx: null,
-    coreSpr: null,
+    coreBaseSpr: null,
+    coreCrystalSpr: null,
     shadowLayer: null,
     entityLayer: null,
+    badgeLayer: null,
     entityGfx: null,
+    torchLayer: null,
+    torchSprs: [],
     fxGfx: null,
     particleLayer: null,
     bloomLayer: null,
@@ -4963,9 +5063,11 @@
     dragGfx: null,
     dragSpr: null,
     screenGfx: null,
+    hd2dFilter: null,
+    useBitmapText: false,
     tex: {},
     wallTexCache: new Map(),
-    pools: { walls: [], shadows: [], entities: [], particles: [], lights: [], texts: [] }
+    pools: { walls: [], cracks: [], shadows: [], entities: [], badges: [], particles: [], lights: [], texts: [] }
   };
 
   function makeRadialCanvas(sz, stops) {
@@ -5029,19 +5131,36 @@
     for (let i = usedCount; i < pool.length; i++) pool[i].visible = false;
   }
 
+  function replaceLayerTex(oldTex, cv, sprite) {
+    if (oldTex) { try { oldTex.destroy(true); } catch (_) {} }
+    const next = makePixiTexFromCanvas(cv, true);
+    sprite.texture = next;
+    sprite.width = layout.w;
+    sprite.height = layout.h;
+    return next;
+  }
+
   function syncPixiBg() {
     if (!pixiState.ready || !bgCache) return;
-    if (pixiState.bgTex) pixiState.bgTex.destroy(true);
-    pixiState.bgTex = makePixiTexFromCanvas(bgCache, true);
-    pixiState.bgSprite.texture = pixiState.bgTex;
-    pixiState.bgSprite.width = layout.w;
-    pixiState.bgSprite.height = layout.h;
+    if (backdropLayers) {
+      pixiState.skyTex = replaceLayerTex(pixiState.skyTex, backdropLayers.sky, pixiState.skySprite);
+      pixiState.farTex = replaceLayerTex(pixiState.farTex, backdropLayers.far, pixiState.farSprite);
+      pixiState.midTex = replaceLayerTex(pixiState.midTex, backdropLayers.mid, pixiState.midSprite);
+      pixiState.groundTex = replaceLayerTex(pixiState.groundTex, backdropLayers.ground, pixiState.groundSprite);
+    } else {
+      pixiState.skyTex = replaceLayerTex(pixiState.skyTex, bgCache, pixiState.skySprite);
+    }
     pixiState.app.renderer.resize(layout.w, layout.h);
   }
 
   async function initPixiRenderer() {
     if (typeof window.PIXI === 'undefined') return;
     try {
+      // Lock crisp nearest-neighbor pixel filtering BEFORE app init & texture creation
+      if (PIXI.TextureStyle && PIXI.TextureStyle.defaultOptions) {
+        PIXI.TextureStyle.defaultOptions.scaleMode = 'nearest';
+      }
+
       const pCanvas = document.getElementById('pixi-canvas');
       const app = new PIXI.Application();
       await app.init({
@@ -5050,21 +5169,79 @@
         height: window.innerHeight,
         resolution: Math.min(window.devicePixelRatio || 1, 2),
         autoDensity: true,
-        backgroundColor: 0x090c1b,
+        roundPixels: true,
+        backgroundColor: 0x070916,
         antialias: false,
         powerPreference: 'high-performance'
       });
-      if (PIXI.TextureStyle && PIXI.TextureStyle.defaultOptions) {
-        PIXI.TextureStyle.defaultOptions.scaleMode = 'nearest';
-      }
 
       pixiState.app = app;
+
+      // Install crisp BitmapFont for zero-hitch floating damage/gold popups
+      try {
+        if (PIXI.BitmapFont && typeof PIXI.BitmapFont.install === 'function') {
+          PIXI.BitmapFont.install({
+            name: 'DDPixelFont',
+            style: {
+              fontFamily: 'ui-monospace, Consolas, sans-serif',
+              fontSize: 16,
+              fontWeight: '900',
+              fill: '#ffffff',
+              stroke: { color: '#090b14', width: 3 }
+            },
+            chars: [
+              ['0', '9'],
+              ['A', 'Z'],
+              ['a', 'z'],
+              '+-!%.,:/() G'
+            ]
+          });
+          pixiState.useBitmapText = true;
+        }
+      } catch (_) {
+        pixiState.useBitmapText = false;
+      }
+
       pixiState.tex.wallDefault = makePixiTexFromCanvas(wallTileCanvas, true);
-      pixiState.tex.core = makePixiTexFromCanvas(coreSprite, true);
+      pixiState.tex.coreBase = makePixiTexFromCanvas(hd2dPack ? hd2dPack.coreBase : coreSprite, true);
+      pixiState.tex.coreCrystal = makePixiTexFromCanvas(hd2dPack ? hd2dPack.coreCrystal : coreSprite, true);
+      pixiState.tex.cracks = hd2dPack ? hd2dPack.cracks.map(cv => makePixiTexFromCanvas(cv, true)) : [];
+      pixiState.tex.moonNormal = hd2dPack ? makePixiTexFromCanvas(hd2dPack.moonNormal, true) : PIXI.Texture.EMPTY;
+      pixiState.tex.moonBlood = hd2dPack ? makePixiTexFromCanvas(hd2dPack.moonBlood, true) : PIXI.Texture.EMPTY;
+      pixiState.tex.clouds = hd2dPack ? hd2dPack.clouds.map(cv => makePixiTexFromCanvas(cv, true)) : [];
+      pixiState.tex.airship = hd2dPack ? hd2dPack.airship.map(cv => makePixiTexFromCanvas(cv, true)) : [];
+      pixiState.tex.portals = hd2dPack ? hd2dPack.portals.map(cv => makePixiTexFromCanvas(cv, true)) : [];
+      pixiState.tex.torches = hd2dPack ? hd2dPack.torches.map(cv => makePixiTexFromCanvas(cv, true)) : [];
+      pixiState.tex.pvpTag = hd2dPack ? makePixiTexFromCanvas(hd2dPack.pvpTag, true) : PIXI.Texture.EMPTY;
+      pixiState.tex.levelBadges = {};
+      if (hd2dPack && hd2dPack.levelBadges) {
+        for (const lv of Object.keys(hd2dPack.levelBadges)) {
+          pixiState.tex.levelBadges[lv] = makePixiTexFromCanvas(hd2dPack.levelBadges[lv], true);
+        }
+      }
+
       pixiState.tex.units = {};
+      pixiState.tex.unitAnims = {};
       for (const k of ['archer', 'gunner', 'bomber', 'mage']) {
         pixiState.tex.units[k] = makePixiTexFromCanvas(unitSprites[k], true);
+        if (hd2dPack && hd2dPack.units[k]) {
+          pixiState.tex.unitAnims[k] = {
+            tier1: {
+              idle: hd2dPack.units[k].tier1.idle.map(cv => makePixiTexFromCanvas(cv, true)),
+              attack: makePixiTexFromCanvas(hd2dPack.units[k].tier1.attack, true)
+            },
+            tier2: {
+              idle: hd2dPack.units[k].tier2.idle.map(cv => makePixiTexFromCanvas(cv, true)),
+              attack: makePixiTexFromCanvas(hd2dPack.units[k].tier2.attack, true)
+            },
+            tier3: {
+              idle: hd2dPack.units[k].tier3.idle.map(cv => makePixiTexFromCanvas(cv, true)),
+              attack: makePixiTexFromCanvas(hd2dPack.units[k].tier3.attack, true)
+            }
+          };
+        }
       }
+
       pixiState.tex.enemies = {};
       pixiState.tex.enemiesWhite = {};
       pixiState.tex.enemyDeaths = {};
@@ -5075,45 +5252,127 @@
       }
       pixiState.tex.glow = makePixiTexFromCanvas(makeRadialCanvas(128, [
         [0, 'rgba(255,255,255,1)'],
-        [0.35, 'rgba(255,255,255,0.48)'],
-        [0.72, 'rgba(255,255,255,0.12)'],
+        [0.32, 'rgba(255,255,255,0.45)'],
+        [0.68, 'rgba(255,255,255,0.11)'],
         [1, 'rgba(255,255,255,0)']
       ]), false);
       pixiState.tex.shadow = makePixiTexFromCanvas(makeRadialCanvas(64, [
-        [0, 'rgba(6,8,18,0.72)'],
-        [0.65, 'rgba(6,8,18,0.34)'],
+        [0, 'rgba(6,8,18,0.78)'],
+        [0.62, 'rgba(6,8,18,0.36)'],
         [1, 'rgba(6,8,18,0)']
       ]), false);
 
+      // Build HD-2D Multi-Layer Scene Graph
       const world = new PIXI.Container();
       app.stage.addChild(world);
       pixiState.world = world;
 
-      pixiState.bgSprite = new PIXI.Sprite(PIXI.Texture.EMPTY);
-      world.addChild(pixiState.bgSprite);
+      // Layer 0: Bayer-dithered twilight sky & constellations
+      pixiState.skySprite = new PIXI.Sprite(PIXI.Texture.EMPTY);
+      world.addChild(pixiState.skySprite);
+
+      // Layer 1: Lunar corona + Detailed Cratered Pixel Moon + Aurora / Moonbeams
+      pixiState.moonHaloSpr = new PIXI.Sprite(pixiState.tex.glow);
+      pixiState.moonHaloSpr.anchor.set(0.5);
+      pixiState.moonHaloSpr.blendMode = 'add';
+      world.addChild(pixiState.moonHaloSpr);
+
+      pixiState.moonSpr = new PIXI.Sprite(pixiState.tex.moonNormal);
+      pixiState.moonSpr.anchor.set(0.5);
+      world.addChild(pixiState.moonSpr);
+
+      pixiState.skyFxGfx = new PIXI.Graphics();
+      world.addChild(pixiState.skyFxGfx);
+
+      // Layer 2: Far Gothic Mountains & Cathedral Citadel (soft HD-2D Tilt-Shift DOF!)
+      pixiState.farContainer = new PIXI.Container();
+      pixiState.farSprite = new PIXI.Sprite(PIXI.Texture.EMPTY);
+      pixiState.farContainer.addChild(pixiState.farSprite);
+      try {
+        pixiState.farContainer.filters = [new PIXI.BlurFilter({ strength: 1.4, quality: 2 })];
+      } catch (_) {}
+      world.addChild(pixiState.farContainer);
+
+      // Layer 2.5: Multi-tone pixel cloud banks + Animated Steampunk Airship
+      pixiState.cloudLayer = new PIXI.Container();
+      pixiState.cloudSprs = [];
+      for (let i = 0; i < 4; i++) {
+        const tex = pixiState.tex.clouds[i % Math.max(1, pixiState.tex.clouds.length)] || PIXI.Texture.EMPTY;
+        const cs = new PIXI.Sprite(tex);
+        cs.anchor.set(0.5);
+        pixiState.cloudLayer.addChild(cs);
+        pixiState.cloudSprs.push(cs);
+      }
+      pixiState.airshipSpr = new PIXI.Sprite(pixiState.tex.airship[0] || PIXI.Texture.EMPTY);
+      pixiState.airshipSpr.anchor.set(0.5);
+      pixiState.cloudLayer.addChild(pixiState.airshipSpr);
+      world.addChild(pixiState.cloudLayer);
+
+      // Layer 3: Mid-ground Ruined Aqueduct, Pine Forest & Sentinel Watchtowers
+      pixiState.midSprite = new PIXI.Sprite(PIXI.Texture.EMPTY);
+      world.addChild(pixiState.midSprite);
+
+      // Layer 3.5: Valley Mist & Ground Scorch Decals
+      pixiState.mistGfx = new PIXI.Graphics();
+      world.addChild(pixiState.mistGfx);
 
       pixiState.parallaxGfx = new PIXI.Graphics();
       world.addChild(pixiState.parallaxGfx);
 
+      // Layer 4: Foreground Fortress Walkway & Deep Arched Stone Foundation
+      pixiState.groundSprite = new PIXI.Sprite(PIXI.Texture.EMPTY);
+      world.addChild(pixiState.groundSprite);
+
+      // Animated Obsidian Summoning Portals on left/right flanks
+      pixiState.portalLeftSpr = new PIXI.Sprite(pixiState.tex.portals[0] || PIXI.Texture.EMPTY);
+      pixiState.portalLeftSpr.anchor.set(0.5, 1);
+      world.addChild(pixiState.portalLeftSpr);
+
+      pixiState.portalRightSpr = new PIXI.Sprite(pixiState.tex.portals[0] || PIXI.Texture.EMPTY);
+      pixiState.portalRightSpr.anchor.set(0.5, 1);
+      world.addChild(pixiState.portalRightSpr);
+
+      // Layer 5: 2.5D Gothic Masonry Walls + Progressive Crack Overlays + Placement Guides
       pixiState.wallLayer = new PIXI.Container();
       world.addChild(pixiState.wallLayer);
+      pixiState.crackLayer = new PIXI.Container();
+      world.addChild(pixiState.crackLayer);
       pixiState.wallGfx = new PIXI.Graphics();
       world.addChild(pixiState.wallGfx);
 
+      // Layer 6: 2-Layer Energy Citadel Core (Pedestal + Hovering Faceted Crystal)
       pixiState.coreGfx = new PIXI.Graphics();
       world.addChild(pixiState.coreGfx);
-      pixiState.coreSpr = new PIXI.Sprite(pixiState.tex.core);
-      pixiState.coreSpr.anchor.set(0.5);
-      world.addChild(pixiState.coreSpr);
+      pixiState.coreBaseSpr = new PIXI.Sprite(pixiState.tex.coreBase);
+      pixiState.coreBaseSpr.anchor.set(0.5);
+      world.addChild(pixiState.coreBaseSpr);
+      pixiState.coreCrystalSpr = new PIXI.Sprite(pixiState.tex.coreCrystal);
+      pixiState.coreCrystalSpr.anchor.set(0.5);
+      world.addChild(pixiState.coreCrystalSpr);
 
+      // Layer 7: Contact Shadows, Animated Entities, Crisp Level/PvP Badges & Clean HP Bars
       pixiState.shadowLayer = new PIXI.Container();
       world.addChild(pixiState.shadowLayer);
 
       pixiState.entityLayer = new PIXI.Container();
       world.addChild(pixiState.entityLayer);
+      pixiState.badgeLayer = new PIXI.Container();
+      world.addChild(pixiState.badgeLayer);
       pixiState.entityGfx = new PIXI.Graphics();
       world.addChild(pixiState.entityGfx);
 
+      // Layer 8: Animated Pixel Fortress Torches
+      pixiState.torchLayer = new PIXI.Container();
+      pixiState.torchSprs = [];
+      for (let i = 0; i < 4; i++) {
+        const ts = new PIXI.Sprite(pixiState.tex.torches[0] || PIXI.Texture.EMPTY);
+        ts.anchor.set(0.5, 0.72);
+        pixiState.torchLayer.addChild(ts);
+        pixiState.torchSprs.push(ts);
+      }
+      world.addChild(pixiState.torchLayer);
+
+      // Layer 9: Combat VFX, Particles, Selective Optical Bloom & Dynamic Lighting
       pixiState.fxGfx = new PIXI.Graphics();
       world.addChild(pixiState.fxGfx);
 
@@ -5125,7 +5384,7 @@
       pixiState.bloomGfx = new PIXI.Graphics();
       pixiState.bloomLayer.addChild(pixiState.bloomGfx);
       try {
-        pixiState.bloomLayer.filters = [new PIXI.BlurFilter({ strength: 5.5, quality: 2 })];
+        pixiState.bloomLayer.filters = [new PIXI.BlurFilter({ strength: 4.4, quality: 2 })];
       } catch (_) {}
       world.addChild(pixiState.bloomLayer);
 
@@ -5141,6 +5400,14 @@
       pixiState.dragSpr.anchor.set(0.5);
       pixiState.dragSpr.visible = false;
       world.addChild(pixiState.dragSpr);
+
+      // Attach WebGL2 HD-2D Post-Process Filter (color grading, shockwaves, tilt-shift, vignette)
+      if (window.DD_HD2D_SHADER) {
+        pixiState.hd2dFilter = window.DD_HD2D_SHADER.createHD2DFilter(PIXI);
+        if (pixiState.hd2dFilter) {
+          world.filters = [pixiState.hd2dFilter];
+        }
+      }
 
       pixiState.screenGfx = new PIXI.Graphics();
       app.stage.addChild(pixiState.screenGfx);
@@ -5159,48 +5426,138 @@
     const { w, h, bx, by, bw, bh, cell, coreX, coreY } = layout;
     if (state.screen !== 'playing') updateCamera(0.016, false);
 
+    const biome = (backdropLayers && backdropLayers.biome)
+      ? backdropLayers.biome
+      : (window.DD_HD2D_BACKDROP ? window.DD_HD2D_BACKDROP.getBiomeForWave(state.wave) : null);
+
     const vpCx = bx + bw * 0.5;
     const vpCy = by + bh * 0.5;
     const shX = state.shake > 0.2 ? (Math.random() - 0.5) * state.shake * 2.2 : 0;
     const shY = state.shake > 0.2 ? (Math.random() - 0.5) * state.shake * 2.2 : 0;
     const z = state.cam.zoom || 1;
 
-    pixiState.world.position.set(vpCx + shX, vpCy + shY);
+    pixiState.world.position.set(Math.round(vpCx + shX), Math.round(vpCy + shY));
     pixiState.world.scale.set(z, z);
-    pixiState.world.pivot.set(state.cam.x, state.cam.y);
+    pixiState.world.pivot.set(Math.round(state.cam.x), Math.round(state.cam.y));
 
+    // Parallax offset relative to center camera
+    const camDx = state.cam.x - vpCx;
+    const camDy = state.cam.y - vpCy;
+    pixiState.skySprite.position.set(Math.round(camDx * 0.85), Math.round(camDy * 0.85));
+    pixiState.farContainer.position.set(Math.round(camDx * 0.62), Math.round(camDy * 0.55));
+    pixiState.midSprite.position.set(Math.round(camDx * 0.34), Math.round(camDy * 0.28));
+    pixiState.groundSprite.position.set(0, 0);
+
+    // Moon & Lunar Corona
+    const isBloodMoon = !!(biome && biome.bloodMoon);
+    const moonX = Math.round(w * 0.16 + camDx * 0.78);
+    const moonY = Math.round(by + 36 + camDy * 0.72);
+    pixiState.moonSpr.texture = isBloodMoon ? pixiState.tex.moonBlood : pixiState.tex.moonNormal;
+    pixiState.moonSpr.position.set(moonX, moonY);
+    pixiState.moonSpr.width = 58;
+    pixiState.moonSpr.height = 58;
+    const moonPulse = 0.5 + 0.5 * Math.sin(state.time * 1.4);
+    pixiState.moonHaloSpr.position.set(moonX, moonY);
+    pixiState.moonHaloSpr.width = 190 + moonPulse * 22;
+    pixiState.moonHaloSpr.height = 190 + moonPulse * 22;
+    pixiState.moonHaloSpr.tint = isBloodMoon ? 0xff3b52 : 0xf2d9a0;
+    pixiState.moonHaloSpr.alpha = isBloodMoon ? (0.42 + moonPulse * 0.12) : (0.28 + moonPulse * 0.06);
+
+    // Sky FX: Aurora curtains (Astral biome) + subtle volumetric moonbeams
+    const sfg = pixiState.skyFxGfx;
+    sfg.clear();
+    if (biome && biome.aurora) {
+      for (let i = 0; i < 16; i++) {
+        const ax = (w * (i + 0.5)) / 16 + Math.sin(state.time * 0.6 + i) * 18;
+        const ah = bh * (0.28 + 0.12 * Math.sin(state.time * 1.1 + i * 0.7));
+        const ay = by - 12 + Math.sin(state.time * 0.8 + i * 0.5) * 14;
+        const col = i % 2 === 0 ? 0x44f5c8 : 0x9b6bff;
+        sfg.rect(Math.floor(ax), Math.floor(ay), Math.ceil(w / 14), Math.floor(ah))
+          .fill({ color: col, alpha: 0.065 + 0.03 * Math.sin(state.time * 1.6 + i) });
+      }
+    }
+    const rayA = (isBloodMoon ? 0.032 : 0.042) + 0.012 * Math.sin(state.time * 1.1);
+    const rayCol = isBloodMoon ? 0xff7588 : 0xbfd8ff;
+    for (const rxFrac of [0.20, 0.50, 0.80]) {
+      const rx0 = bx + bw * rxFrac;
+      sfg.poly([rx0 - cell * 1.1, by - 20, rx0 + cell * 1.2, by - 20, rx0 + cell * 5.6, by + bh, rx0 + cell * 2.1, by + bh])
+        .fill({ color: rayCol, alpha: rayA });
+    }
+
+    // Drifting multi-tone pixel cloud banks + Animated Steampunk Airship
+    for (let i = 0; i < pixiState.cloudSprs.length; i++) {
+      const cs = pixiState.cloudSprs[i];
+      const spd = 6 + i * 2.6;
+      const cx = ((state.time * spd + i * (w * 0.28 + 90)) % (w + 260)) - 130;
+      const cy = by + 20 + i * 28 + Math.sin(state.time * 0.5 + i) * 4;
+      cs.position.set(Math.round(cx + camDx * 0.45), Math.round(cy + camDy * 0.45));
+      cs.alpha = isBloodMoon ? 0.65 : 0.82;
+      cs.tint = isBloodMoon ? 0xd47a88 : 0xffffff;
+    }
+    if (pixiState.tex.airship.length) {
+      const shipX = Math.round(((state.time * 15 + w * 0.25) % (w + 220)) - 110);
+      const shipY = Math.round(by + 36 + Math.sin(state.time * 1.35) * 6);
+      pixiState.airshipSpr.texture = pixiState.tex.airship[Math.floor(state.time * 12) % pixiState.tex.airship.length];
+      pixiState.airshipSpr.position.set(shipX + Math.round(camDx * 0.42), shipY + Math.round(camDy * 0.42));
+      pixiState.airshipSpr.width = 64;
+      pixiState.airshipSpr.height = 32;
+    }
+
+    // Drifting ground-hugging valley mist
+    const mg = pixiState.mistGfx;
+    mg.clear();
+    const mistCol = biome ? biome.mistColor : 0x7b92cc;
+    const mistBaseA = biome ? biome.mistAlpha : 0.14;
+    for (let i = 0; i < 3; i++) {
+      const mx = ((state.time * (10 + i * 4) + i * 320) % (w + 360)) - 180;
+      const my = by + bh - 14 - i * 16;
+      mg.ellipse(mx, my, 170 + i * 40, 14 + i * 4).fill({ color: mistCol, alpha: mistBaseA * (0.75 - i * 0.18) });
+    }
+
+    // Ground blast scorch decals
     const pg = pixiState.parallaxGfx;
     pg.clear();
-    for (let i = 0; i < 4; i++) {
-      const cx = ((state.time * (8 + i * 3) + i * 240) % (w + 140)) - 70;
-      const cy = by + 18 + i * 22;
-      pg.rect(Math.floor(cx), cy, 68, 10).fill({ color: 0x8291c3, alpha: 0.11 });
-      pg.rect(Math.floor(cx) + 12, cy - 6, 42, 8).fill({ color: 0x8291c3, alpha: 0.11 });
-    }
-    const shipX = Math.floor(((state.time * 14 + w * 0.2) % (w + 180)) - 90);
-    const shipY = Math.floor(by + 26 + Math.sin(state.time * 1.4) * 5);
-    pg.rect(shipX - 18, shipY - 6, 36, 12).fill(0x2a2c44);
-    pg.rect(shipX - 14, shipY - 9, 28, 6).fill(0x404566);
-    pg.rect(shipX - 8, shipY + 7, 16, 5).fill(0x5c3c22);
-    pg.rect(shipX - 5, shipY + 8, 3, 2).fill(0xffd87a);
-    pg.rect(shipX + 2, shipY + 8, 3, 2).fill(0xffd87a);
-
     for (const dc of state.decals) {
-      const a = Math.min(0.45, (dc.life / dc.maxLife) * 0.55);
-      pg.ellipse(dc.x, dc.y, dc.r, dc.r * 0.28).fill({ color: 0x0c0812, alpha: a });
+      const a = Math.min(0.48, (dc.life / dc.maxLife) * 0.58);
+      pg.ellipse(dc.x, dc.y, dc.r, dc.r * 0.28).fill({ color: 0x090710, alpha: a });
     }
 
-    const rayA = 0.045 + 0.015 * Math.sin(state.time * 1.2);
-    for (const rxFrac of [0.22, 0.52, 0.78]) {
-      const rx0 = bx + bw * rxFrac;
-      pg.poly([rx0 - cell * 1.1, by, rx0 + cell * 1.1, by, rx0 + cell * 5.2, by + bh, rx0 + cell * 2.0, by + bh])
-        .fill({ color: 0xb9d2ff, alpha: rayA });
+    // Animated Obsidian Flanking Portals
+    if (pixiState.tex.portals.length) {
+      const pTex = pixiState.tex.portals[Math.floor(state.time * 7) % pixiState.tex.portals.length];
+      const pH = Math.round(cell * 2.5);
+      const pW = Math.round(pH * (40 / 68));
+      const pLeftX = Math.max(18, bx - cell * 0.95);
+      const pRightX = Math.min(w - 18, bx + bw + cell * 0.95);
+      pixiState.portalLeftSpr.texture = pTex;
+      pixiState.portalLeftSpr.position.set(Math.round(pLeftX), Math.round(by + bh + 2));
+      pixiState.portalLeftSpr.width = pW;
+      pixiState.portalLeftSpr.height = pH;
+
+      pixiState.portalRightSpr.texture = pTex;
+      pixiState.portalRightSpr.position.set(Math.round(pRightX), Math.round(by + bh + 2));
+      pixiState.portalRightSpr.width = pW;
+      pixiState.portalRightSpr.height = pH;
     }
 
+    // 2.5D Gothic Masonry Walls + Progressive Crack Overlays + Smart Subtle Placement Guides
     const wg = pixiState.wallGfx;
     wg.clear();
     let wallIdx = 0;
+    let crackIdx = 0;
     const highlightUnit = state.drag.active ? state.drag.unit : state.selectedUnit;
+
+    // Show ultra-subtle vertical drop column guides ONLY under the active falling piece
+    if (state.active && state.screen === 'playing') {
+      const m = state.active.matrix;
+      for (let c = 0; c < m[0].length; c++) {
+        let hasCol = false;
+        for (let r = 0; r < m.length; r++) if (m[r][c]) hasCol = true;
+        if (!hasCol) continue;
+        const colX = bx + (state.active.x + c) * cell;
+        wg.rect(colX, by, cell, bh).fill({ color: 0x6bf0ff, alpha: 0.032 });
+      }
+    }
 
     for (let r = 0; r < ROWS; r++) {
       for (let c = 0; c < COLS; c++) {
@@ -5211,20 +5568,28 @@
           const drawY = y - (b.dropOffset || 0);
           const sp = borrowSprite(pixiState.pools.walls, pixiState.wallLayer, wallIdx++, getPixiWallTex(r, c));
           sp.anchor.set(0, 0);
-          sp.position.set(x, drawY);
+          sp.position.set(Math.round(x), Math.round(drawY));
           sp.width = cell;
           sp.height = cell;
-          if (b.hitFlash > 0) sp.tint = 0xffbbbb;
+          if (b.hitFlash > 0) sp.tint = 0xffb8b8;
+
+          // Grounded ambient occlusion shadow where masonry meets floor
           if (r === ROWS - 1) {
-            wg.rect(x, y + cell - 3, cell, 4).fill({ color: 0x090b16, alpha: 0.45 });
+            wg.rect(x, y + cell - 3, cell, 5).fill({ color: 0x070914, alpha: 0.55 });
           }
+          // Progressive 3-stage pixel crack overlay + slim HP bar
           if (b.hp < b.maxHp) {
             const wr = Math.max(0, b.hp / b.maxHp);
-            wg.moveTo(x + cell * 0.25, drawY + cell * 0.2)
-              .lineTo(x + cell * 0.55, drawY + cell * 0.52)
-              .lineTo(x + cell * 0.35, drawY + cell * 0.8)
-              .stroke({ width: 1.8, color: 0x0c0e18, alpha: 0.85 });
-            wg.rect(x + 2, drawY + cell - 4, cell - 4, 3).fill({ color: 0x000000, alpha: 0.82 });
+            if (pixiState.tex.cracks.length) {
+              const stage = wr < 0.35 ? 2 : (wr < 0.7 ? 1 : 0);
+              const csp = borrowSprite(pixiState.pools.cracks, pixiState.crackLayer, crackIdx++, pixiState.tex.cracks[stage]);
+              csp.anchor.set(0, 0);
+              csp.position.set(Math.round(x), Math.round(drawY));
+              csp.width = cell;
+              csp.height = cell;
+              csp.alpha = 0.88;
+            }
+            wg.rect(x + 2, drawY + cell - 4, cell - 4, 3).fill({ color: 0x000000, alpha: 0.85 });
             wg.rect(x + 2, drawY + cell - 4, (cell - 4) * wr, 3).fill(wr < 0.4 ? 0xff4558 : 0xffd84d);
           }
         }
@@ -5233,8 +5598,8 @@
           if (chk.ok) {
             const p = 0.5 + 0.5 * Math.sin(state.time * 8);
             const hCol = chk.isUpgrade ? 0xffd84d : 0x44e58c;
-            wg.rect(x + 2, y + 2, cell - 4, cell - 4).fill({ color: hCol, alpha: 0.18 + p * 0.18 })
-              .stroke({ width: 2, color: hCol, alpha: 0.9 });
+            wg.rect(x + 2, y + 2, cell - 4, cell - 4).fill({ color: hCol, alpha: 0.16 + p * 0.16 })
+              .stroke({ width: 1.8, color: hCol, alpha: 0.88 });
             wg.rect(x + 3, y + cell - 4, cell - 6, 3).fill(hCol);
           }
         }
@@ -5248,8 +5613,8 @@
           if (!state.grid[r][c] && state.grid[r + 1][c] && !isCoreCell(r, c)) {
             const hx = bx + c * cell, hy = by + r * cell;
             wg.rect(hx + 2, hy + 2, cell - 4, cell - 4)
-              .fill({ color: 0xffd84d, alpha: 0.12 + hp * 0.14 })
-              .stroke({ width: 2, color: 0xffd84d, alpha: 0.5 + hp * 0.45 });
+              .fill({ color: 0xffd84d, alpha: 0.10 + hp * 0.14 })
+              .stroke({ width: 1.8, color: 0xffd84d, alpha: 0.48 + hp * 0.42 });
             break;
           }
         }
@@ -5261,68 +5626,69 @@
       for (let r = 0; r < m.length; r++) for (let c = 0; c < m[r].length; c++) {
         if (!m[r][c]) continue;
         wg.rect(bx + (state.active.x + c) * cell + 1, by + (gy + r) * cell + 1, cell - 2, cell - 2)
-          .fill({ color: 0x6ee6ff, alpha: 0.16 })
-          .stroke({ width: 1.6, color: 0x91f0ff, alpha: 0.72 });
+          .fill({ color: 0x6ee6ff, alpha: 0.13 })
+          .stroke({ width: 1.5, color: 0x8cf5ff, alpha: 0.65 });
         const ax = bx + (state.active.x + c) * cell;
         const ay = by + (state.active.y + r) * cell;
         if (state.active.slamming) {
-          wg.rect(ax + 2, ay - cell * 1.6, cell - 4, cell * 1.6).fill({ color: 0x8cf5ff, alpha: 0.22 });
+          wg.rect(ax + 2, ay - cell * 1.8, cell - 4, cell * 1.8).fill({ color: 0x8cf5ff, alpha: 0.24 });
         }
         const sp = borrowSprite(pixiState.pools.walls, pixiState.wallLayer, wallIdx++, pixiState.tex.wallDefault);
         sp.anchor.set(0, 0);
-        sp.position.set(ax, ay);
+        sp.position.set(Math.round(ax), Math.round(ay));
         sp.width = cell;
         sp.height = cell;
-        wg.rect(ax + 1, ay + 1, cell - 2, cell - 2).stroke({ width: 1.6, color: state.active.slamming ? 0xffffff : 0x8cf5ff, alpha: 0.85 });
+        wg.rect(ax + 1, ay + 1, cell - 2, cell - 2)
+          .stroke({ width: 1.4, color: state.active.slamming ? 0xffffff : 0x7ef2ff, alpha: 0.78 });
       }
     }
     hideRest(pixiState.pools.walls, wallIdx);
+    hideRest(pixiState.pools.cracks, crackIdx);
 
+    // 2-Layer Energy Citadel Core (Carved Pedestal + Hovering Faceted Arcane Crystal)
     const cg = pixiState.coreGfx;
     cg.clear();
-    const coreBoxX = bx + CORE_COLS[0] * cell;
-    const coreBoxY = by + CORE_ROWS[0] * cell;
     const coreBoxSz = cell * 2;
-    cg.rect(coreBoxX, coreBoxY, coreBoxSz, coreBoxSz)
-      .fill(0x1b2038)
-      .stroke({ width: 2.5, color: state.coreHitFlash > 0 ? 0xff4558 : 0xc99d4e });
+    const baseDraw = Math.round(coreBoxSz * 1.04);
+    pixiState.coreBaseSpr.position.set(Math.round(coreX), Math.round(coreY + cell * 0.04));
+    pixiState.coreBaseSpr.width = baseDraw;
+    pixiState.coreBaseSpr.height = baseDraw;
+    pixiState.coreBaseSpr.tint = state.coreHitFlash > 0 ? 0xff6b7c : 0xffffff;
 
-    const cDraw = Math.floor(coreBoxSz * 0.88);
-    pixiState.coreSpr.position.set(coreX, coreY);
-    pixiState.coreSpr.width = cDraw;
-    pixiState.coreSpr.height = cDraw;
-    pixiState.coreSpr.tint = state.coreHitFlash > 0 ? 0xff5566 : 0xffffff;
+    const bobY = Math.sin(state.time * 3.4) * (cell * 0.12);
+    const cryW = Math.round(coreBoxSz * 0.56);
+    const cryH = Math.round(cryW * (44 / 36));
+    pixiState.coreCrystalSpr.position.set(Math.round(coreX), Math.round(coreY - cell * 0.08 + bobY));
+    pixiState.coreCrystalSpr.width = cryW;
+    pixiState.coreCrystalSpr.height = cryH;
+    pixiState.coreCrystalSpr.tint = state.coreHitFlash > 0 ? 0xff4558 : 0xffffff;
 
-    // Segmented polyline arc (avoids PixiJS v8 Graphics.arc() stray origin line bug!)
-    const rArc = cDraw * 0.56;
+    // Crisp orbiting arcane rune arc around hovering crystal
+    const rArc = coreBoxSz * 0.44;
     const arcStart = state.time * 1.8;
-    const arcSteps = 18;
+    const arcSteps = 16;
     cg.beginPath();
     for (let i = 0; i <= arcSteps; i++) {
-      const a = arcStart + (Math.PI * 1.2) * (i / arcSteps);
+      const a = arcStart + (Math.PI * 1.15) * (i / arcSteps);
       const ax = coreX + Math.cos(a) * rArc;
-      const ay = coreY + Math.sin(a) * rArc;
+      const ay = coreY - cell * 0.06 + Math.sin(a) * (rArc * 0.48);
       if (i === 0) cg.moveTo(ax, ay);
       else cg.lineTo(ax, ay);
     }
-    cg.stroke({ width: 1.8, color: state.coreHitFlash > 0 ? 0xff5a6e : 0x6bf0ff, alpha: 0.75 });
-    if (Math.sin(state.time * 11) > 0.25) {
-      const a0 = (state.time * 3.7) % 6.28, r0 = cDraw * 0.44;
-      cg.moveTo(coreX + Math.cos(a0) * r0, coreY + Math.sin(a0) * r0)
-        .lineTo(coreX + Math.cos(a0 + 0.45) * (r0 + 7), coreY + Math.sin(a0 + 0.45) * (r0 + 7))
-        .lineTo(coreX + Math.cos(a0 + 1.0) * r0, coreY + Math.sin(a0 + 1.0) * r0)
-        .stroke({ width: 1.8, color: 0xd8fcff, alpha: 0.95 });
-    }
+    cg.stroke({ width: 1.6, color: state.coreHitFlash > 0 ? 0xff5a6e : 0x6bf0ff, alpha: 0.72 });
+
+    // Core HP bar tucked cleanly into rampart curb
     const hpR = Math.max(0, state.coreHp / state.maxCoreHp);
-    const barW = Math.max(76, coreBoxSz * 1.15);
+    const barW = Math.max(76, coreBoxSz * 1.18);
     const barX = Math.floor(coreX - barW / 2);
     const barY = by + bh + 4;
-    cg.rect(barX, barY, barW, 8).fill(0x101322).stroke({ width: 1.2, color: 0xc99d4e });
+    cg.rect(barX, barY, barW, 8).fill(0x0c0f1d).stroke({ width: 1.4, color: 0xc99d4e });
     cg.rect(barX + 1, barY + 1, Math.max(0, (barW - 2) * hpR), 6).fill(hpR < 0.35 ? 0xff4558 : 0x44e58c);
 
+    // Entities: 3-Frame Animated Soldiers + 4-Frame Enemies + Crisp Pixel Badges
     const eg = pixiState.entityGfx;
     eg.clear();
-    let entIdx = 0, shdIdx = 0;
+    let entIdx = 0, shdIdx = 0, badgeIdx = 0;
 
     for (const s of state.soldiers) {
       const def = UNIT_DEFS[s.type];
@@ -5334,91 +5700,122 @@
           .stroke({ width: 1.6, color: hexToNum(def.color), alpha: 0.85 });
       }
       if (state.overchargeTimer > 0) {
-        eg.circle(cx, cy, cell * 0.52).stroke({ width: 1.8, color: 0xffd84d, alpha: 0.85 });
+        eg.circle(cx, cy, cell * 0.54).stroke({ width: 1.8, color: 0xffd84d, alpha: 0.85 });
       }
       if (s.targetPos && state.screen === 'playing') {
         eg.moveTo(cx, cy).lineTo(s.targetPos.x, s.targetPos.y)
-          .stroke({ width: 1.4, color: hexToNum(def.color), alpha: s.fireCd < 0.18 ? 0.38 : 0.15 });
+          .stroke({ width: 1.2, color: hexToNum(def.color), alpha: s.fireCd < 0.16 ? 0.32 : 0.10 });
       }
+
       const sh = borrowSprite(pixiState.pools.shadows, pixiState.shadowLayer, shdIdx++, pixiState.tex.shadow);
-      sh.position.set(cx, cy + cell * 0.42);
-      sh.width = cell * 0.82;
+      sh.position.set(Math.round(cx), Math.round(cy + cell * 0.44));
+      sh.width = cell * 0.86;
       sh.height = cell * 0.28;
 
-      const uSz = Math.floor(cell * 1.12);
+      // Pick visual upgrade tier & idle/attack animation frame
+      let uTex = pixiState.tex.units[s.type];
+      const animSet = pixiState.tex.unitAnims[s.type];
+      if (animSet) {
+        const tierObj = s.level >= 3 ? animSet.tier3 : (s.level === 2 ? animSet.tier2 : animSet.tier1);
+        if ((s.attackAnim || 0) > 0) uTex = tierObj.attack;
+        else uTex = tierObj.idle[Math.floor(state.time * 2.4 + s.id) % tierObj.idle.length];
+      }
+
+      const uSz = Math.floor(cell * 1.28);
       const rx = -Math.cos(s.angle) * s.recoil;
       const ry = -Math.sin(s.angle) * s.recoil;
       const sx = s.scaleX || 1, sy = s.scaleY || 1;
       const byOff = (s.bounceY || 0) + (1 - sy) * uSz * 0.35;
-      const sp = borrowSprite(pixiState.pools.entities, pixiState.entityLayer, entIdx++, pixiState.tex.units[s.type]);
+      const sp = borrowSprite(pixiState.pools.entities, pixiState.entityLayer, entIdx++, uTex);
       sp.anchor.set(0.5);
-      sp.position.set(cx + rx, cy + ry + cell * 0.02 + byOff);
+      sp.position.set(Math.round(cx + rx), Math.round(cy + ry - cell * 0.04 + byOff));
       sp.width = uSz * sx;
       sp.height = uSz * sy;
       if (Math.cos(s.angle) < 0) sp.scale.x = -Math.abs(sp.scale.x);
       if (s.hitFlash > 0) sp.tint = 0xff9999;
 
       if (s.row >= ROWS - 1.05) {
-        eg.circle(cx, cy, cell * 0.5).stroke({ width: 1.5, color: 0xffae42, alpha: 0.85 });
+        eg.circle(cx, cy + cell * 0.34, cell * 0.44).stroke({ width: 1.4, color: 0xffae42, alpha: 0.72 });
       }
       if (s.hp < s.maxHp) {
         const bwS = cell * 0.88;
-        eg.rect(cx - bwS / 2, cy - cell * 0.58, bwS, 4).fill({ color: 0x000000, alpha: 0.85 });
-        eg.rect(cx - bwS / 2, cy - cell * 0.58, bwS * Math.max(0, s.hp / s.maxHp), 4).fill(s.hp / s.maxHp < 0.4 ? 0xff4558 : 0x44e58c);
+        eg.rect(cx - bwS / 2, cy - cell * 0.64, bwS, 4).fill({ color: 0x090b14, alpha: 0.9 });
+        eg.rect(cx - bwS / 2, cy - cell * 0.64, bwS * Math.max(0, s.hp / s.maxHp), 4).fill(s.hp / s.maxHp < 0.4 ? 0xff4558 : 0x44e58c);
       }
+      // Crisp pre-baked pixel level badge (fixes empty box bug!)
       if (s.level > 1) {
-        eg.rect(cx + cell * 0.14, cy - cell * 0.54, 14, 9).fill(0x121322).stroke({ width: 1, color: 0xffd84d });
+        const lvKey = Math.min(9, s.level);
+        const bTex = pixiState.tex.levelBadges[lvKey];
+        if (bTex) {
+          const bsp = borrowSprite(pixiState.pools.badges, pixiState.badgeLayer, badgeIdx++, bTex);
+          bsp.position.set(Math.round(cx + cell * 0.32), Math.round(cy - cell * 0.56));
+          bsp.width = Math.max(20, Math.round(cell * 0.84));
+          bsp.height = Math.max(10, Math.round(cell * 0.42));
+        }
       }
     }
 
     for (const da of state.deathAnims) {
       const prog = 1 - Math.max(0, da.life / da.maxLife);
-      const df = Math.min(2, Math.floor(prog * 3));
-      const sp = borrowSprite(pixiState.pools.entities, pixiState.entityLayer, entIdx++, pixiState.tex.enemyDeaths[da.kind][df]);
+      const frames = pixiState.tex.enemyDeaths[da.kind];
+      const df = Math.min(frames.length - 1, Math.floor(prog * frames.length));
+      const sp = borrowSprite(pixiState.pools.entities, pixiState.entityLayer, entIdx++, frames[df]);
       sp.anchor.set(0.5);
-      sp.position.set(da.x, da.y);
-      sp.width = da.sz;
-      sp.height = da.sz;
-      sp.alpha = Math.max(0.15, 1 - prog * 0.65);
+      sp.position.set(Math.round(da.x), Math.round(da.y));
+      sp.width = da.sz * 1.15;
+      sp.height = da.sz * 1.15;
+      sp.alpha = Math.max(0.15, 1 - prog * 0.7);
     }
 
     for (const e of state.enemies) {
       const basePos = gridToScreen(e.col, e.row);
       const pos = { x: basePos.x, y: basePos.y + (e.hopY || 0) };
-      const sz = (e.isBoss ? 50 : 30) * (cell / 26);
+      const sz = (e.isBoss ? 68 : 34) * (cell / 26);
 
       const sh = borrowSprite(pixiState.pools.shadows, pixiState.shadowLayer, shdIdx++, pixiState.tex.shadow);
-      sh.position.set(basePos.x, basePos.y + sz * 0.36);
-      sh.width = sz * (e.flying ? 0.55 : 0.85);
-      sh.height = sz * 0.25;
-      sh.alpha = e.flying ? 0.45 : 0.85;
+      sh.position.set(Math.round(basePos.x), Math.round(basePos.y + sz * 0.34));
+      sh.width = sz * (e.flying ? 0.52 : 0.82);
+      sh.height = sz * 0.24;
+      sh.alpha = e.flying ? 0.45 : 0.88;
 
-      const coreDist = Math.abs(e.col - (COLS / 2 - 0.5));
-      const nearCore = coreDist < 3.6;
-      const tp = 0.5 + 0.5 * Math.sin(state.time * (nearCore ? 14 : 7) + e.id);
-      eg.circle(pos.x, pos.y, sz * (nearCore ? 0.62 : 0.52))
-        .fill({ color: 0xff2d4b, alpha: nearCore ? (0.2 + tp * 0.12) : 0.08 })
-        .stroke({ width: nearCore ? 2.2 : 1.3, color: 0xff3b58, alpha: nearCore ? (0.6 + tp * 0.38) : (0.25 + tp * 0.2) });
+      // Dramatic molten ground ring ONLY for the Siege Troll Boss (no cluttering wireframe rings on normal mobs!)
+      if (e.isBoss) {
+        const bp = 0.5 + 0.5 * Math.sin(state.time * 6);
+        eg.ellipse(basePos.x, basePos.y + sz * 0.32, sz * 0.56, sz * 0.18)
+          .fill({ color: 0xff2d4b, alpha: 0.16 + bp * 0.10 })
+          .stroke({ width: 2, color: 0xff6b52, alpha: 0.55 + bp * 0.35 });
+      }
 
       const frames = e.hitFlash > 0 ? pixiState.tex.enemiesWhite[e.kind] : pixiState.tex.enemies[e.kind];
       const tex = frames[Math.floor(e.animTimer) % frames.length];
       const sp = borrowSprite(pixiState.pools.entities, pixiState.entityLayer, entIdx++, tex);
       sp.anchor.set(0.5);
-      sp.position.set(pos.x, pos.y);
+      sp.position.set(Math.round(pos.x), Math.round(pos.y - (e.isBoss ? sz * 0.16 : sz * 0.05)));
       sp.width = sz;
       sp.height = sz;
       if (e.side > 0) sp.scale.x = -Math.abs(sp.scale.x);
       if (e.shockTimer > 0 && e.hitFlash <= 0) sp.tint = 0x8ef6ff;
 
       if (e.hp < e.maxHp) {
-        const bwE = sz * 0.85;
-        eg.rect(pos.x - bwE / 2, pos.y - sz * 0.58, bwE, 4).fill({ color: 0x000000, alpha: 0.85 });
-        eg.rect(pos.x - bwE / 2, pos.y - sz * 0.58, bwE * Math.max(0, e.hp / e.maxHp), 4).fill(0xff4558);
+        const bwE = sz * 0.82;
+        const barTop = pos.y - sz * (e.isBoss ? 0.72 : 0.56);
+        eg.rect(pos.x - bwE / 2, barTop, bwE, 4).fill({ color: 0x090b14, alpha: 0.9 });
+        eg.rect(pos.x - bwE / 2, barTop, bwE * Math.max(0, e.hp / e.maxHp), 4).fill(e.fromPvp ? 0xd47aff : 0xff4558);
+      }
+
+      // Subtle PVP chevron badge ONLY on opponent-sent enemies
+      if (e.fromPvp && pixiState.tex.pvpTag) {
+        const ptag = borrowSprite(pixiState.pools.badges, pixiState.badgeLayer, badgeIdx++, pixiState.tex.pvpTag);
+        ptag.position.set(Math.round(pos.x), Math.round(pos.y - sz * 0.68));
+        ptag.width = 18;
+        ptag.height = 11;
       }
     }
     hideRest(pixiState.pools.entities, entIdx);
     hideRest(pixiState.pools.shadows, shdIdx);
+    hideRest(pixiState.pools.badges, badgeIdx);
 
+    // Combat VFX & Selective Optical Bloom
     const fg = pixiState.fxGfx;
     const bg = pixiState.bloomGfx;
     fg.clear();
@@ -5438,17 +5835,17 @@
           const frac = ti / p.trail.length;
           const t0 = p.trail[ti - 1], t1 = p.trail[ti];
           fg.moveTo(t0.x, t0.y).lineTo(t1.x, t1.y)
-            .stroke({ width: (p.kind === 'bomb' ? 4.2 : 2.6) * frac, color: pCol, alpha: frac * 0.65 });
+            .stroke({ width: (p.kind === 'bomb' ? 4.2 : 2.6) * frac, color: pCol, alpha: frac * 0.68 });
           bg.moveTo(t0.x, t0.y).lineTo(t1.x, t1.y)
             .stroke({ width: (p.kind === 'bomb' ? 7 : 5) * frac, color: pCol, alpha: frac * 0.55 });
         }
       }
       if (p.kind === 'bomb') {
-        fg.circle(p.x, p.y, 6.2).fill(0x242838).stroke({ width: 1.8, color: 0xff8a3d });
+        fg.circle(p.x, p.y, 6.2).fill(0x202438).stroke({ width: 1.8, color: 0xff8a3d });
         bg.circle(p.x, p.y - 3, 5.5).fill(0xffd84d);
       } else {
         const ang = Math.atan2(p.vy, p.vx);
-        const len = p.kind === 'arrow' ? 13 : 10;
+        const len = p.kind === 'arrow' ? 14 : 10;
         fg.moveTo(p.x - Math.cos(ang) * len, p.y - Math.sin(ang) * len).lineTo(p.x + Math.cos(ang) * 4, p.y + Math.sin(ang) * 4)
           .stroke({ width: p.kind === 'arrow' ? 2.6 : 3.4, color: 0xffffff });
         bg.moveTo(p.x - Math.cos(ang) * len, p.y - Math.sin(ang) * len).lineTo(p.x + Math.cos(ang) * 4, p.y + Math.sin(ang) * 4)
@@ -5458,16 +5855,16 @@
 
     for (const bm of state.beams) {
       const a = Math.max(0, bm.life / bm.maxLife);
-      const segs = 5;
+      const segs = 6;
       let lx = bm.x1, ly = bm.y1;
       for (let i = 1; i <= segs; i++) {
         const t = i / segs;
-        const jx = i === segs ? 0 : (Math.random() - 0.5) * 14;
-        const jy = i === segs ? 0 : (Math.random() - 0.5) * 14;
+        const jx = i === segs ? 0 : (Math.random() - 0.5) * 16;
+        const jy = i === segs ? 0 : (Math.random() - 0.5) * 16;
         const nx = bm.x1 + (bm.x2 - bm.x1) * t + jx;
         const ny = bm.y1 + (bm.y2 - bm.y1) * t + jy;
         fg.moveTo(lx, ly).lineTo(nx, ny).stroke({ width: 2.2 * bm.width, color: 0xffffff, alpha: a });
-        bg.moveTo(lx, ly).lineTo(nx, ny).stroke({ width: 7.5 * bm.width, color: 0x6bf0ff, alpha: a * 0.9 });
+        bg.moveTo(lx, ly).lineTo(nx, ny).stroke({ width: 8 * bm.width, color: 0x6bf0ff, alpha: a * 0.92 });
         lx = nx; ly = ny;
       }
     }
@@ -5477,7 +5874,7 @@
       fg.circle(fb.x, fb.y, fb.r).fill({ color: 0xff5a22, alpha: a * 0.55 });
       fg.circle(fb.x, fb.y, fb.r * 0.62).fill({ color: 0xffc845, alpha: a * 0.8 });
       fg.circle(fb.x, fb.y, fb.r * 0.3).fill({ color: 0xffffff, alpha: a * 0.9 });
-      bg.circle(fb.x, fb.y, fb.r * 0.9).fill({ color: 0xff8a3d, alpha: a * 0.75 });
+      bg.circle(fb.x, fb.y, fb.r * 0.92).fill({ color: 0xff8a3d, alpha: a * 0.78 });
     }
 
     for (const sl of state.slashFx) {
@@ -5496,8 +5893,8 @@
 
     for (const sw of state.shockwaves) {
       const a = Math.max(0, sw.life / sw.maxLife);
-      fg.circle(sw.x, sw.y, sw.r).stroke({ width: Math.max(1, sw.width * a), color: hexToNum(sw.color), alpha: a * 0.9 });
-      bg.circle(sw.x, sw.y, sw.r).stroke({ width: Math.max(2, sw.width * 1.8 * a), color: hexToNum(sw.color), alpha: a * 0.5 });
+      fg.circle(sw.x, sw.y, sw.r).stroke({ width: Math.max(1, sw.width * a), color: hexToNum(sw.color), alpha: a * 0.88 });
+      bg.circle(sw.x, sw.y, sw.r).stroke({ width: Math.max(2, sw.width * 1.8 * a), color: hexToNum(sw.color), alpha: a * 0.48 });
     }
 
     for (const lp of state.lightPillars) {
@@ -5506,6 +5903,16 @@
         .fill({ color: hexToNum(lp.color), alpha: a * 0.65 });
     }
 
+    // Diagonal pixel rain streaks during Tempest Boss waves
+    if (biome && biome.rain) {
+      for (let i = 0; i < 42; i++) {
+        const rx = ((i * 89 + state.time * 260) % (w + 80)) - 40;
+        const ry = ((i * 53 + state.time * 640) % (by + bh + 40)) - 20;
+        fg.moveTo(rx, ry).lineTo(rx - 6, ry + 14).stroke({ width: 1.2, color: 0x9cd4ff, alpha: 0.32 });
+      }
+    }
+
+    // Particles, Debris, Casings, Coins & Biome Ambient Motes/Embers
     let ptIdx = 0;
     for (const pt of state.particles) {
       const sp = borrowSprite(pixiState.pools.particles, pixiState.particleLayer, ptIdx++, PIXI.Texture.WHITE);
@@ -5543,51 +5950,55 @@
       const sp = borrowSprite(pixiState.pools.particles, pixiState.particleLayer, ptIdx++, PIXI.Texture.WHITE, 'add');
       sp.position.set(bx + m.x * bw, by + m.y * bh);
       sp.width = m.sz; sp.height = m.sz;
-      sp.tint = hexToNum(m.col);
-      sp.alpha = 0.25 + 0.35 * Math.sin(state.time * 3.5 + m.phase);
+      sp.tint = (biome && biome.embers) ? 0xff7b42 : hexToNum(m.col);
+      sp.alpha = 0.28 + 0.38 * Math.sin(state.time * 3.5 + m.phase);
     }
     hideRest(pixiState.pools.particles, ptIdx);
 
+    // Animated Pixel Fortress Torches + Real-Time Warm/Cool Dynamic Light Pools
     let ltIdx = 0;
     const torches = [
-      [bx + 2, by + bh - cell * 3.5, 1.1],
-      [bx + bw - 2, by + bh - cell * 3.5, 2.7],
-      [bx + CORE_COLS[0] * cell - 4, by + bh - cell * 1.4, 4.3],
-      [bx + (CORE_COLS[1] + 1) * cell + 4, by + bh - cell * 1.4, 5.9]
+      [bx + 4, by + bh - cell * 3.5, 1.1],
+      [bx + bw - 4, by + bh - cell * 3.5, 2.7],
+      [bx + CORE_COLS[0] * cell - 6, by + bh - cell * 1.35, 4.3],
+      [bx + (CORE_COLS[1] + 1) * cell + 6, by + bh - cell * 1.35, 5.9]
     ];
-    for (const [tx, ty, seed] of torches) {
-      fg.rect(Math.floor(tx - 2), Math.floor(ty), 4, 12).fill(0x242838);
-      fg.rect(Math.floor(tx - 3), Math.floor(ty - 2), 6, 3).fill(0x70512a);
-      const sw = Math.sin(state.time * 13 + seed) * 2.2;
-      const fh = 8 + Math.sin(state.time * 19 + seed) * 2.5;
-      fg.ellipse(tx + sw * 0.5, ty - fh * 0.5, 4.5, fh * 0.65).fill(0xff5a1f);
-      fg.ellipse(tx + sw * 0.3, ty - fh * 0.4, 2.8, fh * 0.45).fill(0xffbd38);
-      bg.circle(tx + sw * 0.3, ty - fh * 0.5, 7).fill({ color: 0xffa838, alpha: 0.85 });
+    for (let ti = 0; ti < torches.length; ti++) {
+      const [tx, ty, seed] = torches[ti];
+      const tSpr = pixiState.torchSprs[ti];
+      if (tSpr && pixiState.tex.torches.length) {
+        tSpr.texture = pixiState.tex.torches[Math.floor(state.time * 9 + ti) % pixiState.tex.torches.length];
+        tSpr.position.set(Math.round(tx), Math.round(ty));
+        tSpr.width = Math.max(14, Math.round(cell * 0.56));
+        tSpr.height = Math.max(24, Math.round(cell * 0.98));
+      }
+      bg.circle(tx, ty - 7, 7).fill({ color: 0xffa838, alpha: 0.78 });
 
       const f1 = Math.sin(state.time * 11 + seed) * 0.04 + Math.cos(state.time * 21 + seed) * 0.025;
-      const rad = cell * (3.6 + f1 * 4.5);
+      const rad = cell * (3.8 + f1 * 4.8);
       const sp = borrowSprite(pixiState.pools.lights, pixiState.lightLayer, ltIdx++, pixiState.tex.glow, 'add');
-      sp.position.set(tx, ty - 6);
+      sp.position.set(tx, ty - 7);
       sp.width = rad * 2; sp.height = rad * 2;
-      sp.tint = 0xffa43b;
-      sp.alpha = 0.30 + f1;
+      sp.tint = 0xff9e3b;
+      sp.alpha = 0.34 + f1;
     }
 
-    const pulse = 0.5 + 0.5 * Math.sin(state.time * 4.5);
+    // Balanced cyan citadel glow (illuminates nearby masonry without washing out crystal facets!)
+    const pulse = 0.5 + 0.5 * Math.sin(state.time * 4.2);
     const coreHalo = borrowSprite(pixiState.pools.lights, pixiState.lightLayer, ltIdx++, pixiState.tex.glow, 'add');
-    coreHalo.position.set(coreX, coreY);
-    coreHalo.width = cell * (6.2 + pulse * 0.8);
-    coreHalo.height = cell * (6.2 + pulse * 0.8);
-    coreHalo.tint = state.coreHitFlash > 0 ? 0xff3b58 : 0x52ebff;
-    coreHalo.alpha = state.coreHitFlash > 0 ? 0.65 : (0.36 + pulse * 0.14);
+    coreHalo.position.set(coreX, coreY - cell * 0.1);
+    coreHalo.width = cell * (5.6 + pulse * 0.7);
+    coreHalo.height = cell * (5.6 + pulse * 0.7);
+    coreHalo.tint = state.coreHitFlash > 0 ? 0xff3b58 : 0x3ecbf5;
+    coreHalo.alpha = state.coreHitFlash > 0 ? 0.55 : (0.28 + pulse * 0.10);
 
     const portalPulse = 0.5 + 0.5 * Math.sin(state.time * 5);
-    for (const px of [Math.max(12, bx - cell * 1.4), Math.min(w - 12, bx + bw + cell * 1.4)]) {
+    for (const px of [Math.max(18, bx - cell * 0.95), Math.min(w - 18, bx + bw + cell * 0.95)]) {
       const pSp = borrowSprite(pixiState.pools.lights, pixiState.lightLayer, ltIdx++, pixiState.tex.glow, 'add');
-      pSp.position.set(px, by + bh - cell * 0.8);
-      pSp.width = cell * 3.4; pSp.height = cell * 3.4;
+      pSp.position.set(px, by + bh - cell * 1.1);
+      pSp.width = cell * 3.8; pSp.height = cell * 3.8;
       pSp.tint = 0xff3355;
-      pSp.alpha = 0.45 + portalPulse * 0.25;
+      pSp.alpha = 0.38 + portalPulse * 0.22;
     }
 
     for (const mf of state.muzzleFlashes) {
@@ -5617,31 +6028,51 @@
     }
     hideRest(pixiState.pools.lights, ltIdx);
 
+    // Floating Damage & Gold Numbers (zero-hitch BitmapText for ASCII, PIXI.Text fallback for CJK)
     let txtIdx = 0;
     for (const f of state.floatTexts) {
+      const asciiOnly = /^[\x20-\x7E]+$/.test(f.text);
+      const wantBmp = pixiState.useBitmapText && asciiOnly;
       let t = pixiState.pools.texts[txtIdx];
-      if (!t) {
-        t = new PIXI.Text({
-          text: '',
-          style: { fontFamily: 'ui-monospace, sans-serif', fontWeight: '900', fontSize: 13, fill: '#ffffff', stroke: { color: '#090b14', width: 3 } }
-        });
+      if (!t || Boolean(t._isBmp) !== wantBmp) {
+        if (t) {
+          pixiState.textLayer.removeChild(t);
+          try { t.destroy(); } catch (_) {}
+        }
+        if (wantBmp) {
+          t = new PIXI.BitmapText({ text: '', style: { fontFamily: 'DDPixelFont', fontSize: 16 } });
+          t._isBmp = true;
+        } else {
+          t = new PIXI.Text({
+            text: '',
+            style: { fontFamily: 'ui-monospace, sans-serif', fontWeight: '900', fontSize: 13, fill: '#ffffff', stroke: { color: '#090b14', width: 3 } }
+          });
+          t._isBmp = false;
+        }
         t.anchor.set(0.5);
         pixiState.textLayer.addChild(t);
-        pixiState.pools.texts.push(t);
+        pixiState.pools.texts[txtIdx] = t;
       }
       const p = 1 - Math.max(0, f.life / f.maxLife);
       const pop = p < 0.16 ? (1.42 - (p / 0.16) * 0.42) : 1.0;
       t.visible = true;
       if (t.text !== f.text) t.text = f.text;
-      t.style.fontSize = f.size;
-      t.style.fill = f.color;
-      t.position.set(f.x, f.y);
-      t.scale.set(pop, pop);
+      if (t._isBmp) {
+        const sc = (f.size / 15) * pop;
+        t.tint = hexToNum(f.color);
+        t.scale.set(sc, sc);
+      } else {
+        if (t.style.fontSize !== f.size) t.style.fontSize = f.size;
+        if (t.style.fill !== f.color) t.style.fill = f.color;
+        t.scale.set(pop, pop);
+      }
+      t.position.set(Math.round(f.x), Math.round(f.y));
       t.alpha = Math.max(0, f.life / f.maxLife);
       txtIdx++;
     }
     hideRest(pixiState.pools.texts, txtIdx);
 
+    // Drag & Drop Soldier Preview
     const dg = pixiState.dragGfx;
     dg.clear();
     if (state.drag.active && state.drag.unit) {
@@ -5652,8 +6083,8 @@
         pixiState.dragSpr.visible = true;
         pixiState.dragSpr.texture = pixiState.tex.units[state.drag.unit];
         pixiState.dragSpr.position.set(dragW.x, dragW.y);
-        pixiState.dragSpr.width = Math.floor(cell * 1.0);
-        pixiState.dragSpr.height = Math.floor(cell * 1.0);
+        pixiState.dragSpr.width = Math.floor(cell * 1.05);
+        pixiState.dragSpr.height = Math.floor(cell * 1.05);
         pixiState.dragSpr.alpha = 0.45;
       } else if (state.drag.valid) {
         const land = gridToScreen(state.drag.hoverC, state.drag.hoverR);
@@ -5675,16 +6106,16 @@
           pixiState.dragSpr.position.set(land.x, land.y);
         }
         dg.rect(lx + 1, ly + 1, cell - 2, cell - 2)
-          .fill({ color: dCol, alpha: 0.30 })
-          .stroke({ width: 2.4, color: dCol, alpha: 0.98 });
+          .fill({ color: dCol, alpha: 0.28 })
+          .stroke({ width: 2.2, color: dCol, alpha: 0.96 });
         dg.circle(land.x, land.y, def.range * cell)
-          .fill({ color: dCol, alpha: 0.10 })
-          .stroke({ width: 1.8, color: dCol, alpha: 0.78 });
+          .fill({ color: dCol, alpha: 0.09 })
+          .stroke({ width: 1.6, color: dCol, alpha: 0.75 });
         pixiState.dragSpr.visible = true;
         pixiState.dragSpr.texture = pixiState.tex.units[state.drag.unit];
         pixiState.dragSpr.position.set(land.x, state.drag.directPlace ? land.y : Math.min(land.y - cell * 2.2, Math.max(by + cell * 0.5, dragW.y)));
-        pixiState.dragSpr.width = Math.floor(cell * 1.25);
-        pixiState.dragSpr.height = Math.floor(cell * 1.25);
+        pixiState.dragSpr.width = Math.floor(cell * 1.32);
+        pixiState.dragSpr.height = Math.floor(cell * 1.32);
         pixiState.dragSpr.alpha = 0.96;
       } else {
         dg.circle(dragW.x, dragW.y, def.range * cell)
@@ -5693,14 +6124,36 @@
         pixiState.dragSpr.visible = true;
         pixiState.dragSpr.texture = pixiState.tex.units[state.drag.unit];
         pixiState.dragSpr.position.set(dragW.x, dragW.y);
-        pixiState.dragSpr.width = Math.floor(cell * 1.2);
-        pixiState.dragSpr.height = Math.floor(cell * 1.2);
+        pixiState.dragSpr.width = Math.floor(cell * 1.25);
+        pixiState.dragSpr.height = Math.floor(cell * 1.25);
         pixiState.dragSpr.alpha = 0.62;
       }
     } else {
       pixiState.dragSpr.visible = false;
     }
 
+    // Update WebGL2 HD-2D Post-Process Filter Uniforms
+    const lowHpWarn = (state.screen === 'playing' && state.coreHp / state.maxCoreHp < 0.4)
+      ? (0.22 + 0.14 * Math.sin(state.time * 8)) : 0;
+    const redA = Math.max(state.coreDamageVignette * 0.65, lowHpWarn);
+    if (pixiState.hd2dFilter && pixiState.hd2dFilter.resources && pixiState.hd2dFilter.resources.hd2dUniforms) {
+      const u = pixiState.hd2dFilter.resources.hd2dUniforms.uniforms;
+      u.uTime = state.time;
+      u.uShock[0] = state.gpuShock.x;
+      u.uShock[1] = state.gpuShock.y;
+      u.uShock[2] = state.gpuShock.radius;
+      u.uShock[3] = state.gpuShock.strength;
+      const tint = (biome && biome.ambientTint) ? biome.ambientTint : [0.94, 0.97, 1.06];
+      u.uGrade[0] = tint[0];
+      u.uGrade[1] = tint[1];
+      u.uGrade[2] = tint[2];
+      u.uGrade[3] = state.lightningFlash;
+      u.uDanger[0] = redA;
+      u.uDanger[1] = 0.55;
+      u.uDanger[2] = w / Math.max(1, h);
+    }
+
+    // Screen-space offscreen flank indicators (plus fallback red frame if shader unavailable)
     const sg = pixiState.screenGfx;
     sg.clear();
     if (state.screen === 'playing' && state.cam.zoom > 1.04) {
@@ -5721,9 +6174,7 @@
         sg.poly([w - 16, wy - 1, w - 26, wy - 7, w - 26, wy + 5]).fill(0xffffff);
       }
     }
-    const lowHpWarn = (state.screen === 'playing' && state.coreHp / state.maxCoreHp < 0.4) ? (0.18 + 0.12 * Math.sin(state.time * 8)) : 0;
-    const redA = Math.max(state.coreDamageVignette * 0.55, lowHpWarn);
-    if (redA > 0.01) {
+    if (!pixiState.hd2dFilter && redA > 0.01) {
       sg.rect(0, 0, w, 18).fill({ color: 0xff192d, alpha: redA * 0.7 });
       sg.rect(0, h - 18, w, 18).fill({ color: 0xff192d, alpha: redA * 0.7 });
       sg.rect(0, 0, 18, h).fill({ color: 0xff192d, alpha: redA * 0.7 });
