@@ -1,0 +1,10 @@
+{
+  "name": "drop-defence",
+  "version": "2.7.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node tests/relay.test.mjs",
+    "check": "node --check relay/worker.js"
+  }
+}

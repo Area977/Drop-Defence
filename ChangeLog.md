@@ -1,5 +1,8 @@
 # ChangeLog — Drop Defence
 
+- **Online Play: Cloudflare Worker + Durable Object WebSocket Relay (`feat/online-play-relay`)** — *Date: 2026-12-26 | Time: 01:59:30 +08:00*
+  Replaced PeerJS STUN-only WebRTC networking with a Cloudflare Worker + SQLite Durable Object WebSocket relay (`relay/worker.js`, `relay/wrangler.jsonc`, deployed at `https://drop-defence-relay.area977.workers.dev`). Rewrote PvP networking in `index.html` with single-transport WebSocket, ping/pong heartbeat RTT indicator, stuck-socket watchdog, `visibilitychange`/`online` auto-reconnect, 90s lobby host grace & 20s mid-match disconnect grace, fullwidth room-code normalization, `?room=XXXX` auto-join invite links with copy buttons, shared deterministic `matchSeed` for tetromino bags, rival soldiers/walls status, and incoming monster pulse/toast alerts. Fixed the infinite monster ping-pong bug (`!e.fromPvp`), removed PeerJS CDN script, added `package.json`, and added live end-to-end relay test suite (`tests/relay.test.mjs`). — *by Antigravity*
+
 - **Multi-Agent Collaboration Notice & ChangeLog Setup** — *Date: 2026-12-26 | Time: 01:39:00 +08:00*
   Added `AGENTS.md` announcing multi-AI-agent collaboration and ChangeLog discipline, and initialized `ChangeLog.md` to track all future project updates. — *by Antigravity*
 
