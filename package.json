@@ -1,12 +1,12 @@
 {
   "name": "drop-defence",
-  "version": "3.0.0-m1",
+  "version": "3.0.0-m1.2",
   "private": true,
   "type": "module",
   "scripts": {
     "test": "node tests/core.test.mjs && node tests/relay.test.mjs",
     "test:core": "node tests/core.test.mjs",
     "test:relay": "node tests/relay.test.mjs",
-    "check": "node --check relay/worker.js && node --check src/core/constants.js && node --check src/core/pathfinding.js && node --check src/core/sim.js && node --check src/render/diorama.js && node --check src/ui/hud.js && node --check src/audio/sfx.js && node --check src/main.js"
+    "check": "node --check relay/worker.js && node --check src/core/constants.js && node --check src/core/pathfinding.js && node --check src/core/sim.js && node --check src/render/pathRibbon.js && node --check src/render/meshes.js && node --check src/render/environment.js && node --check src/render/diorama.js && node --check src/ui/hud.js && node --check src/audio/sfx.js && node --check src/main.js"
   }
 }
