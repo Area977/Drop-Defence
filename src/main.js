@@ -1,4 +1,4 @@
-// Drop Defence v3.0 — M1.2 Refinement entry point
+// Drop Defence v3.0 — M1.3 Outdoor Storybook entry point
 import * as THREE from 'three';
 import {
   createGameState,
@@ -70,6 +70,10 @@ function boot(seed = Date.now() & 0xfffffff) {
       sfx.rotate();
       hud.updateCameraUI(diorama.getCameraState());
     },
+    setElevationDeg: (deg) => {
+      diorama.setElevationDeg(deg);
+      hud.updateCameraUI(diorama.getCameraState());
+    },
     nudgeCamera: (deltaRad) => {
       if (diorama.cameraMode === 'topdown') return;
       diorama.rotateYaw(deltaRad);
@@ -117,7 +121,7 @@ function boot(seed = Date.now() & 0xfffffff) {
         sfx.waveStart();
         diorama.syncPreview();
         const discardNote = res.discarded > 0 ? `（已銷毀 ${res.discarded} 件未用方塊）` : '';
-        hud.showToast(`第 ${state.waveIndex + 1} 波來襲！${discardNote}`, 'info');
+        hud.showToast(`第 ${state.waveIndex + 1} 波來襲！共 ${res.totalEnemies} 隻怪物${discardNote}`, 'info');
       }
       hud.sync(diorama.currentPreview);
     },
@@ -147,11 +151,14 @@ function boot(seed = Date.now() & 0xfffffff) {
     timer.update();
     const dt = Math.min(Math.max(timer.getDelta(), 0), 0.1);
 
-    // Smooth continuous Q/E horizontal rotation in 2.5D mode
+    // Smooth continuous Q/E horizontal rotation and W/S (or Up/Down) 45°-55° pitch adjustment in 2.5D mode
     if (diorama.cameraMode === '2.5d') {
       const rotSpeed = 1.65;
+      const pitchSpeed = 0.35;
       if (heldKeys.has('q')) diorama.rotateYaw(-rotSpeed * dt);
       if (heldKeys.has('e')) diorama.rotateYaw(rotSpeed * dt);
+      if (heldKeys.has('w') || heldKeys.has('arrowup')) diorama.adjustElevation(pitchSpeed * dt);
+      if (heldKeys.has('s') || heldKeys.has('arrowdown')) diorama.adjustElevation(-pitchSpeed * dt);
     }
 
     stepSimulation(state, dt);
@@ -179,7 +186,7 @@ function boot(seed = Date.now() & 0xfffffff) {
     }
 
     hudAccum += dt;
-    if (hudAccum >= 0.25) {
+    if (hudAccum >= 0.2) {
       hudAccum = 0;
       if (state.phase === 'combat') hud.sync(diorama.currentPreview);
     }
@@ -217,7 +224,7 @@ window.addEventListener('keydown', (e) => {
       sfx.waveStart();
       diorama.syncPreview();
       const discardNote = res.discarded > 0 ? `（已銷毀 ${res.discarded} 件未用方塊）` : '';
-      hud.showToast(`第 ${state.waveIndex + 1} 波來襲！${discardNote}`, 'info');
+      hud.showToast(`第 ${state.waveIndex + 1} 波來襲！共 ${res.totalEnemies} 隻怪物${discardNote}`, 'info');
     }
     hud.sync(diorama.currentPreview);
   }

@@ -1,6 +1,6 @@
-// Drop Defence v3.0 — Shared core constants & baseline data (M1.2 Refinement)
+// Drop Defence v3.0 — Shared core constants & baseline data (M1.3 Outdoor Storybook)
 
-export const GAME_VERSION = '3.0.0-m1.2';
+export const GAME_VERSION = '3.0.0-m1.3';
 
 export const PREP_CARDS_PER_ROUND = 3;
 export const PREP_TIMER_SOLO_SEC = 100;
@@ -9,18 +9,13 @@ export const PREP_TIMER_COOP_SEC = 60;
 export const CELL = Object.freeze({
   EMPTY: 0,
   WALL: 1,
-  CORE: 2,
+  CORE: 2, // 2x2 Medieval Castle Keep
   SPAWN: 3,
-  OBSTACLE: 4,
+  OBSTACLE: 4, // Real tree or rock obstacle blocking both enemies and building
 });
 
-export const BONUS = Object.freeze({
-  NONE: 0,
-  RANGE: 1, // +20% tower range
-  HASTE: 2, // +20% tower fire rate
-});
-
-// Monster spawns sit on the North edge (row 0, -Z); Ember Core sits on the South (+Z).
+// Monster spawns sit on the North edge (row 0, -Z); Castle Keep sits on the South (+Z).
+// Trees & rocks inside the arena are real gameplay obstacles (no bonus pedestals).
 export const MAP_PRESETS = Object.freeze({
   solo: Object.freeze({
     cols: 14,
@@ -31,14 +26,14 @@ export const MAP_PRESETS = Object.freeze({
       Object.freeze({ id: 'spawn-ne', col: 11, row: 0 }),
     ]),
     obstacles: Object.freeze([
-      { col: 6, row: 5 }, { col: 7, row: 5 },
-      { col: 1, row: 7 }, { col: 12, row: 7 },
-    ]),
-    bonuses: Object.freeze([
-      { col: 3, row: 3, type: BONUS.RANGE },
-      { col: 10, row: 3, type: BONUS.RANGE },
-      { col: 4, row: 8, type: BONUS.HASTE },
-      { col: 9, row: 8, type: BONUS.HASTE },
+      Object.freeze({ col: 5, row: 2, kind: 'tree' }),
+      Object.freeze({ col: 8, row: 2, kind: 'rock' }),
+      Object.freeze({ col: 6, row: 5, kind: 'rock' }),
+      Object.freeze({ col: 7, row: 5, kind: 'tree' }),
+      Object.freeze({ col: 2, row: 6, kind: 'tree' }),
+      Object.freeze({ col: 11, row: 6, kind: 'tree' }),
+      Object.freeze({ col: 1, row: 9, kind: 'rock' }),
+      Object.freeze({ col: 12, row: 9, kind: 'rock' }),
     ]),
     startingGold: 160,
     startingHp: 20,
@@ -53,14 +48,14 @@ export const MAP_PRESETS = Object.freeze({
       Object.freeze({ id: 'spawn-ne', col: 13, row: 0 }),
     ]),
     obstacles: Object.freeze([
-      { col: 7, row: 6 }, { col: 8, row: 6 },
-      { col: 2, row: 10 }, { col: 13, row: 10 },
-    ]),
-    bonuses: Object.freeze([
-      { col: 4, row: 4, type: BONUS.RANGE },
-      { col: 11, row: 4, type: BONUS.RANGE },
-      { col: 5, row: 11, type: BONUS.HASTE },
-      { col: 10, row: 11, type: BONUS.HASTE },
+      Object.freeze({ col: 5, row: 3, kind: 'tree' }),
+      Object.freeze({ col: 10, row: 3, kind: 'rock' }),
+      Object.freeze({ col: 7, row: 6, kind: 'rock' }),
+      Object.freeze({ col: 8, row: 6, kind: 'tree' }),
+      Object.freeze({ col: 2, row: 9, kind: 'tree' }),
+      Object.freeze({ col: 13, row: 9, kind: 'tree' }),
+      Object.freeze({ col: 4, row: 12, kind: 'rock' }),
+      Object.freeze({ col: 11, row: 12, kind: 'rock' }),
     ]),
     startingGold: 110,
     startingHp: 25,
@@ -68,15 +63,57 @@ export const MAP_PRESETS = Object.freeze({
   }),
 });
 
-// Standard 7 Tetrominoes defined as [dx, dy] offsets relative to anchor
+// Standard 7 Tetrominoes, each with its own unmistakable 3-tone storybook palette
 export const TETROMINOES = Object.freeze({
-  I: Object.freeze({ id: 'I', color: '#58b4e3', cells: Object.freeze([[0, 0], [1, 0], [2, 0], [3, 0]]) }),
-  O: Object.freeze({ id: 'O', color: '#e6be58', cells: Object.freeze([[0, 0], [1, 0], [0, 1], [1, 1]]) }),
-  T: Object.freeze({ id: 'T', color: '#b47ae0', cells: Object.freeze([[1, 0], [0, 1], [1, 1], [2, 1]]) }),
-  S: Object.freeze({ id: 'S', color: '#5fd18b', cells: Object.freeze([[1, 0], [2, 0], [0, 1], [1, 1]]) }),
-  Z: Object.freeze({ id: 'Z', color: '#e06b6b', cells: Object.freeze([[0, 0], [1, 0], [1, 1], [2, 1]]) }),
-  J: Object.freeze({ id: 'J', color: '#6b8ee0', cells: Object.freeze([[0, 0], [0, 1], [1, 1], [2, 1]]) }),
-  L: Object.freeze({ id: 'L', color: '#e09a58', cells: Object.freeze([[2, 0], [0, 1], [1, 1], [2, 1]]) }),
+  I: Object.freeze({
+    id: 'I',
+    color: '#2ea7e8',
+    capColor: '#70ceff',
+    baseColor: '#1c6b9c',
+    cells: Object.freeze([[0, 0], [1, 0], [2, 0], [3, 0]]),
+  }),
+  O: Object.freeze({
+    id: 'O',
+    color: '#f0b92b',
+    capColor: '#ffe073',
+    baseColor: '#ad7b0e',
+    cells: Object.freeze([[0, 0], [1, 0], [0, 1], [1, 1]]),
+  }),
+  T: Object.freeze({
+    id: 'T',
+    color: '#9b59d6',
+    capColor: '#c894f7',
+    baseColor: '#5e2e8c',
+    cells: Object.freeze([[1, 0], [0, 1], [1, 1], [2, 1]]),
+  }),
+  S: Object.freeze({
+    id: 'S',
+    color: '#1cc49c',
+    capColor: '#66ebd0',
+    baseColor: '#0e7d63',
+    cells: Object.freeze([[1, 0], [2, 0], [0, 1], [1, 1]]),
+  }),
+  Z: Object.freeze({
+    id: 'Z',
+    color: '#e8485a',
+    capColor: '#ff8796',
+    baseColor: '#992130',
+    cells: Object.freeze([[0, 0], [1, 0], [1, 1], [2, 1]]),
+  }),
+  J: Object.freeze({
+    id: 'J',
+    color: '#4466e8',
+    capColor: '#859eff',
+    baseColor: '#263c99',
+    cells: Object.freeze([[0, 0], [0, 1], [1, 1], [2, 1]]),
+  }),
+  L: Object.freeze({
+    id: 'L',
+    color: '#f27b2c',
+    capColor: '#ffad70',
+    baseColor: '#a84a0e',
+    cells: Object.freeze([[2, 0], [0, 1], [1, 1], [2, 1]]),
+  }),
 });
 
 export const TETROMINO_KEYS = Object.freeze(Object.keys(TETROMINOES));
@@ -103,7 +140,7 @@ export const TOWERS = Object.freeze({
     cost: 40,
     damage: 12,
     fireRate: 1.5, // shots/sec -> 18 DPS
-    range: 3.5, // cells
+    range: 3.5, // cells (exact XZ ground circle radius)
     footprint: 1,
     projectileSpeed: 11.5, // cells/sec
     color: '#5ec9f0',
@@ -118,9 +155,9 @@ export const ENEMIES = Object.freeze({
     hp: 42,
     speed: 1.75, // cells/sec
     armor: 0,
-    bounty: 10,
+    bounty: 7,
     coreDamage: 1,
-    color: '#d94854',
+    color: '#e03e52',
     scale: 1.0,
   }),
   runner: Object.freeze({
@@ -129,10 +166,10 @@ export const ENEMIES = Object.freeze({
     hp: 26,
     speed: 3.1,
     armor: 0,
-    bounty: 12,
+    bounty: 8,
     coreDamage: 1,
-    color: '#f2a43b',
-    scale: 0.78,
+    color: '#f59c2f',
+    scale: 0.82,
   }),
   armored: Object.freeze({
     id: 'armored',
@@ -140,46 +177,48 @@ export const ENEMIES = Object.freeze({
     hp: 105,
     speed: 1.15,
     armor: 0.45,
-    bounty: 18,
+    bounty: 14,
     coreDamage: 2,
-    color: '#8f9db3',
-    scale: 1.18,
+    color: '#6b7e99',
+    scale: 1.16,
   }),
 });
 
-// M1 greybox sample waves (M2 expands to full 12-wave roguelite curve + bosses)
+// Increased monster counts for livelier waves (16 / 24 / 30 / 40 / 50 total)
 export const M1_WAVES = Object.freeze([
   {
-    groups: [{ type: 'grunt', count: 8, spacing: 0.85 }],
-    clearBonus: 35,
+    groups: [{ type: 'grunt', count: 16, spacing: 0.62 }],
+    clearBonus: 40,
   },
   {
     groups: [
-      { type: 'grunt', count: 8, spacing: 0.75 },
-      { type: 'runner', count: 5, spacing: 0.45 },
-    ],
-    clearBonus: 45,
-  },
-  {
-    groups: [
-      { type: 'grunt', count: 8, spacing: 0.65 },
-      { type: 'armored', count: 4, spacing: 1.25 },
+      { type: 'grunt', count: 14, spacing: 0.55 },
+      { type: 'runner', count: 10, spacing: 0.36 },
     ],
     clearBonus: 55,
   },
   {
     groups: [
-      { type: 'runner', count: 10, spacing: 0.35 },
-      { type: 'armored', count: 6, spacing: 1.05 },
+      { type: 'grunt', count: 16, spacing: 0.50 },
+      { type: 'armored', count: 8, spacing: 0.95 },
+      { type: 'runner', count: 6, spacing: 0.35 },
     ],
     clearBonus: 70,
   },
   {
     groups: [
-      { type: 'grunt', count: 12, spacing: 0.45 },
-      { type: 'armored', count: 6, spacing: 0.9 },
-      { type: 'runner', count: 8, spacing: 0.32 },
+      { type: 'runner', count: 18, spacing: 0.30 },
+      { type: 'armored', count: 12, spacing: 0.82 },
+      { type: 'grunt', count: 10, spacing: 0.42 },
     ],
-    clearBonus: 90,
+    clearBonus: 85,
+  },
+  {
+    groups: [
+      { type: 'grunt', count: 20, spacing: 0.38 },
+      { type: 'armored', count: 14, spacing: 0.75 },
+      { type: 'runner', count: 16, spacing: 0.28 },
+    ],
+    clearBonus: 120,
   },
 ]);

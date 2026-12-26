@@ -1,10 +1,9 @@
-// Drop Defence v3.0 — Procedural flat-shaded Low-Poly gameplay meshes (Emberward × Thronefall)
+// Drop Defence v3.0 — Outdoor Storybook Low-Poly meshes (Fat Princess Adventures style)
 import * as THREE from 'three';
-import { BONUS } from '../core/constants.js';
 
 export const WALL_HEIGHT = 0.88;
 
-function stdMat(color, roughness = 0.82, metalness = 0.0, extra = {}) {
+function stdMat(color, roughness = 0.8, metalness = 0.0, extra = {}) {
   return new THREE.MeshStandardMaterial({
     color,
     roughness,
@@ -14,7 +13,6 @@ function stdMat(color, roughness = 0.82, metalness = 0.0, extra = {}) {
   });
 }
 
-// Shared reusable geometries to reduce GPU memory and draw-state churn
 let sharedGeos = null;
 function getSharedGeos() {
   if (sharedGeos) return sharedGeos;
@@ -22,207 +20,248 @@ function getSharedGeos() {
     wallBase: new THREE.BoxGeometry(0.96, 0.2, 0.96),
     wallBody: new THREE.BoxGeometry(0.9, 0.62, 0.9),
     wallCap: new THREE.BoxGeometry(0.96, 0.14, 0.96),
-    wallMerlon: new THREE.BoxGeometry(0.18, 0.12, 0.18),
-    wallInlay: new THREE.BoxGeometry(0.56, 0.04, 0.56),
-    bonusCrystal: new THREE.OctahedronGeometry(0.19, 0),
-    hpBg: new THREE.PlaneGeometry(0.66, 0.11),
-    hpFill: new THREE.PlaneGeometry(0.6, 0.068),
+    wallMerlon: new THREE.BoxGeometry(0.19, 0.14, 0.19),
+    wallPad: new THREE.BoxGeometry(0.54, 0.04, 0.54),
+    hpBg: new THREE.PlaneGeometry(0.68, 0.12),
+    hpFill: new THREE.PlaneGeometry(0.62, 0.072),
   };
   return sharedGeos;
 }
 
 /**
- * South 2x2 Ember Core Citadel (altar, brass pillars, glowing crystal, energy ring, flame)
+ * South 2x2 Medieval Storybook Castle Keep (replaces the old energy core!).
+ * Monsters clearly march toward the North-facing arched castle gatehouse.
  */
-export function createEmberCoreMesh() {
+export function createCastleCoreMesh() {
   const group = new THREE.Group();
+  const flags = [];
 
-  const stoneBase = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.18, 1.32, 0.26, 8),
-    stdMat(0x525a6e, 0.84, 0.0)
-  );
-  stoneBase.position.y = 0.13;
-  stoneBase.rotation.y = Math.PI / 8;
-  stoneBase.castShadow = true;
-  stoneBase.receiveShadow = true;
-  group.add(stoneBase);
+  const stoneLight = stdMat(0xebe0cb, 0.8, 0.0);
+  const stoneMid = stdMat(0xd5c6ab, 0.84, 0.0);
+  const roofBlue = stdMat(0x2e70db, 0.58, 0.08);
+  const goldMat = stdMat(0xf5c542, 0.34, 0.65);
+  const oakMat = stdMat(0x6b4528, 0.86, 0.0);
+  const ironMat = stdMat(0x3a404d, 0.42, 0.65);
+  const winMat = stdMat(0xffe173, 0.3, 0.0, { emissive: 0xd99418, emissiveIntensity: 0.45 });
+  const gateFlashMat = stdMat(0x52321b, 0.85, 0.0, { emissive: 0x000000, emissiveIntensity: 0.0 });
 
-  const altar = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.88, 1.04, 0.34, 8),
-    stdMat(0x6b6770, 0.78, 0.0)
-  );
-  altar.position.y = 0.43;
-  altar.rotation.y = Math.PI / 8;
-  altar.castShadow = true;
-  altar.receiveShadow = true;
-  group.add(altar);
+  // Stepped stone foundation apron
+  const apron = new THREE.Mesh(new THREE.BoxGeometry(2.02, 0.2, 2.02), stoneMid);
+  apron.position.y = 0.1;
+  apron.castShadow = true;
+  apron.receiveShadow = true;
+  group.add(apron);
 
-  const brassRing = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.76, 0.8, 0.1, 8),
-    stdMat(0xc99c4a, 0.36, 0.72)
-  );
-  brassRing.position.y = 0.65;
-  brassRing.rotation.y = Math.PI / 8;
-  brassRing.castShadow = true;
-  group.add(brassRing);
+  // Main chunky curtain wall body
+  const curtain = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.92, 1.76), stoneLight);
+  curtain.position.y = 0.62;
+  curtain.castShadow = true;
+  curtain.receiveShadow = true;
+  group.add(curtain);
 
-  // 4 brass corner brazier pillars framing the Ember Crystal
-  const pillarMat = stdMat(0x5d575e, 0.8, 0.0);
-  const capMat = stdMat(0xd4a44e, 0.35, 0.72);
-  const orbMat = stdMat(0xff9c3b, 0.25, 0.0, { emissive: 0xff621a, emissiveIntensity: 1.4 });
-  for (let i = 0; i < 4; i++) {
-    const a = (i * Math.PI) / 2 + Math.PI / 4;
-    const px = Math.cos(a) * 0.92;
-    const pz = Math.sin(a) * 0.92;
-    const p = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.82, 0.22), pillarMat);
-    p.position.set(px, 0.41, pz);
-    p.castShadow = true;
-    p.receiveShadow = true;
-    const c = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.1, 0.28), capMat);
-    c.position.set(px, 0.86, pz);
-    c.castShadow = true;
-    const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), orbMat);
-    orb.position.set(px, 1.02, pz);
-    group.add(p, c, orb);
+  // Battlement merlons along the 4 edges of the curtain wall
+  for (const offset of [-0.55, 0, 0.55]) {
+    for (const [mx, mz] of [
+      [offset, -0.8],
+      [offset, 0.8],
+      [-0.8, offset],
+      [0.8, offset],
+    ]) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.2, 0.24), stoneLight);
+      m.position.set(mx, 1.15, mz);
+      m.castShadow = true;
+      group.add(m);
+    }
   }
 
-  // Central glowing Ember Core crystal
-  const crystal = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.56, 0),
-    stdMat(0xffb44c, 0.18, 0.0, { emissive: 0xff5a18, emissiveIntensity: 1.55 })
-  );
-  crystal.scale.set(0.86, 1.48, 0.86);
-  crystal.position.y = 1.62;
-  crystal.castShadow = true;
-  group.add(crystal);
+  // 4 round corner turrets with royal-blue pointed conical roofs
+  for (const [tx, tz] of [[-0.82, -0.82], [0.82, -0.82], [-0.82, 0.82], [0.82, 0.82]]) {
+    const turret = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 1.38, 8), stoneLight);
+    turret.position.set(tx, 0.72, tz);
+    turret.castShadow = true;
+    turret.receiveShadow = true;
 
-  // Inner ember flame cone underneath the crystal
-  const flame = new THREE.Mesh(
-    new THREE.ConeGeometry(0.32, 0.56, 6),
-    stdMat(0xffe07d, 0.25, 0.0, { emissive: 0xff8c24, emissiveIntensity: 1.3 })
-  );
-  flame.position.y = 0.96;
-  group.add(flame);
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.35, 0.14, 8), stoneMid);
+    collar.position.set(tx, 1.42, tz);
+    collar.castShadow = true;
 
-  // Tilted orbiting halo
-  const haloGeo = new THREE.TorusGeometry(0.86, 0.045, 6, 24);
-  const halo = new THREE.Mesh(
-    haloGeo,
-    new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.88 })
-  );
-  halo.position.y = 1.5;
-  halo.rotation.x = Math.PI * 0.42;
-  group.add(halo);
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(0.46, 0.74, 8), roofBlue);
+    roof.position.set(tx, 1.84, tz);
+    roof.castShadow = true;
 
-  return { group, crystal, halo, flame };
+    const finial = new THREE.Mesh(new THREE.OctahedronGeometry(0.08, 0), goldMat);
+    finial.position.set(tx, 2.24, tz);
+    group.add(turret, collar, roof, finial);
+  }
+
+  // Tall central storybook Keep tower rising above the courtyard
+  const keep = new THREE.Mesh(new THREE.BoxGeometry(0.96, 1.18, 0.96), stoneLight);
+  keep.position.y = 1.56;
+  keep.castShadow = true;
+  keep.receiveShadow = true;
+  group.add(keep);
+
+  const keepTrim = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.14, 1.1), stoneMid);
+  keepTrim.position.y = 2.16;
+  keepTrim.castShadow = true;
+  group.add(keepTrim);
+
+  const keepRoof = new THREE.Mesh(new THREE.ConeGeometry(0.84, 1.05, 4), roofBlue);
+  keepRoof.position.y = 2.74;
+  keepRoof.rotation.y = Math.PI / 4;
+  keepRoof.castShadow = true;
+  group.add(keepRoof);
+
+  // Main golden flagpole & fluttering royal banner atop the keep
+  const mainPole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 0.72, 6), goldMat);
+  mainPole.position.y = 3.55;
+  group.add(mainPole);
+
+  const mainFlag = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.28, 0.04), roofBlue);
+  mainFlag.position.set(0.28, 3.72, 0);
+  mainFlag.castShadow = true;
+  const flagStripe = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.08, 0.055), goldMat);
+  flagStripe.position.set(0.0, 0.0, 0);
+  mainFlag.add(flagStripe);
+  group.add(mainFlag);
+  flags.push(mainFlag);
+
+  // Warm recessed sunlit windows on Keep sides
+  for (let i = 0; i < 4; i++) {
+    const angle = (i * Math.PI) / 2;
+    const win = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.34, 0.06), winMat);
+    win.position.set(Math.sin(angle) * 0.48, 1.65, Math.cos(angle) * 0.48);
+    win.rotation.y = angle;
+    group.add(win);
+  }
+
+  // North-facing (-Z) Arched Gatehouse with wooden door & portcullis bars
+  const gateFrame = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.86, 0.24), stoneMid);
+  gateFrame.position.set(0, 0.56, -0.84);
+  gateFrame.castShadow = true;
+  group.add(gateFrame);
+
+  const gateDoor = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.62, 0.14), gateFlashMat);
+  gateDoor.position.set(0, 0.44, -0.92);
+  group.add(gateDoor);
+
+  for (const bx of [-0.18, 0, 0.18]) {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.58, 0.06), ironMat);
+    bar.position.set(bx, 0.46, -0.99);
+    group.add(bar);
+  }
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.1, 0.22), oakMat);
+  beam.position.set(0, 0.88, -0.92);
+  group.add(beam);
+
+  return { group, flags, gateFlashMat };
 }
 
 /**
- * North Spawn Portal facing South (+Z) toward the courtyard
+ * North Enemy War-Gate facing South (+Z) — clearly dark/crimson invasion origin
  */
 export function createSpawnPortalMesh() {
   const group = new THREE.Group();
 
   const pad = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.52, 0.58, 0.14, 8),
-    stdMat(0x3a244f, 0.65, 0.0, { emissive: 0x5c1a85, emissiveIntensity: 0.65 })
+    new THREE.CylinderGeometry(0.56, 0.64, 0.12, 8),
+    stdMat(0x523438, 0.85, 0.0)
   );
-  pad.position.y = 0.07;
+  pad.position.y = 0.06;
   pad.receiveShadow = true;
   group.add(pad);
 
-  const obsMat = stdMat(0x2d283d, 0.8, 0.0);
-  const runeMat = stdMat(0x8e3bd1, 0.35, 0.0, { emissive: 0x7b24c2, emissiveIntensity: 0.9 });
+  const timberMat = stdMat(0x4a3126, 0.88, 0.0);
+  const darkStone = stdMat(0x3b3545, 0.86, 0.0);
+  const crimsonMat = stdMat(0xe02847, 0.35, 0.0, { emissive: 0xb81430, emissiveIntensity: 0.72 });
 
-  const archL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.18, 0.26), obsMat);
-  archL.position.set(-0.38, 0.59, -0.3);
+  const archL = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.24, 0.28), darkStone);
+  archL.position.set(-0.4, 0.62, -0.28);
   archL.castShadow = true;
-  archL.receiveShadow = true;
-
   const archR = archL.clone();
-  archR.position.set(0.38, 0.59, -0.3);
+  archR.position.x = 0.4;
 
-  const lintel = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.22, 0.32), obsMat);
-  lintel.position.set(0, 1.24, -0.3);
+  const lintel = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.26, 0.34), timberMat);
+  lintel.position.set(0, 1.26, -0.28);
   lintel.castShadow = true;
 
-  const crest = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), runeMat);
-  crest.scale.set(1.1, 1.35, 0.7);
-  crest.position.set(0, 1.5, -0.3);
-  group.add(archL, archR, lintel, crest);
+  const hornL = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.44, 5), stdMat(0xd9ccb2, 0.75, 0.0));
+  hornL.position.set(-0.46, 1.54, -0.28);
+  hornL.rotation.z = 0.42;
+  const hornR = hornL.clone();
+  hornR.position.x = 0.46;
+  hornR.rotation.z = -0.42;
 
-  // Subtle jagged basalt shards behind the gate (on -Z side)
-  const shardMat = stdMat(0x262333, 0.9, 0.0);
-  for (const [sx, sh, sr] of [[-0.55, 0.65, 0.22], [0.56, 0.72, -0.2]]) {
-    const shard = new THREE.Mesh(new THREE.ConeGeometry(0.2, sh, 5), shardMat);
-    shard.position.set(sx, sh * 0.45, -0.45);
-    shard.rotation.z = sr;
-    shard.castShadow = true;
-    group.add(shard);
-  }
+  const crest = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), crimsonMat);
+  crest.scale.set(1.1, 1.25, 0.65);
+  crest.position.set(0, 1.54, -0.22);
 
-  // Spinning violet-magenta portal ring facing +Z (South!)
+  group.add(archL, archR, lintel, hornL, hornR, crest);
+
+  // Spinning crimson-violet warning portal ring facing +Z (South)
   const ring = new THREE.Mesh(
-    new THREE.TorusGeometry(0.34, 0.048, 6, 20),
-    new THREE.MeshBasicMaterial({ color: 0xd478ff, transparent: true, opacity: 0.92 })
+    new THREE.TorusGeometry(0.36, 0.052, 6, 20),
+    new THREE.MeshBasicMaterial({ color: 0xff4564, transparent: true, opacity: 0.94 })
   );
-  ring.rotation.y = 0;
-  ring.position.set(0, 0.68, -0.24);
+  ring.position.set(0, 0.66, -0.2);
   group.add(ring);
 
   const vortex = new THREE.Mesh(
-    new THREE.CircleGeometry(0.3, 12),
+    new THREE.CircleGeometry(0.32, 12),
     new THREE.MeshBasicMaterial({
-      color: 0x6f1fa8,
+      color: 0x6e1030,
       transparent: true,
-      opacity: 0.52,
+      opacity: 0.68,
       side: THREE.DoubleSide,
       depthWrite: false,
     })
   );
-  vortex.position.set(0, 0.68, -0.25);
+  vortex.position.set(0, 0.66, -0.22);
   group.add(vortex);
 
   return { group, ring };
 }
 
 /**
- * Emberward-style masonry wall block with corner merlons and color-coded top inlay.
+ * Distinctly colored storybook wall block for each tetromino shape.
  */
-export function createWallBlockMesh(colorHex = '#8590a8') {
+export function createWallBlockMesh(shapeDefOrColor) {
   const geos = getSharedGeos();
+  const isObj = shapeDefOrColor && typeof shapeDefOrColor === 'object';
+  const mainColor = isObj ? shapeDefOrColor.color : (shapeDefOrColor || '#8590a8');
+  const capColor = isObj ? (shapeDefOrColor.capColor || mainColor) : mainColor;
+  const baseColor = isObj ? (shapeDefOrColor.baseColor || mainColor) : '#4b4e5c';
+
   const group = new THREE.Group();
 
-  const plinth = new THREE.Mesh(geos.wallBase, stdMat(0x4b4e5c, 0.88, 0.0));
+  const plinth = new THREE.Mesh(geos.wallBase, stdMat(baseColor, 0.8, 0.0));
   plinth.position.y = 0.1;
   plinth.castShadow = true;
   plinth.receiveShadow = true;
 
-  const body = new THREE.Mesh(geos.wallBody, stdMat(0x7c7469, 0.84, 0.0));
+  const body = new THREE.Mesh(geos.wallBody, stdMat(mainColor, 0.66, 0.04));
   body.position.y = 0.48;
   body.castShadow = true;
   body.receiveShadow = true;
 
-  const cap = new THREE.Mesh(geos.wallCap, stdMat(0x9a9182, 0.78, 0.0));
+  const cap = new THREE.Mesh(geos.wallCap, stdMat(capColor, 0.56, 0.04));
   cap.position.y = WALL_HEIGHT - 0.06;
   cap.castShadow = true;
   cap.receiveShadow = true;
 
-  const inlay = new THREE.Mesh(
-    geos.wallInlay,
-    stdMat(colorHex, 0.52, 0.0, { emissive: colorHex, emissiveIntensity: 0.14 })
-  );
-  inlay.position.y = WALL_HEIGHT + 0.02;
-  inlay.receiveShadow = true;
+  // Clean cream-stone center mount pad so placed towers stand out cleanly
+  const pad = new THREE.Mesh(geos.wallPad, stdMat(0xeae0cc, 0.78, 0.0));
+  pad.position.y = WALL_HEIGHT + 0.02;
+  pad.receiveShadow = true;
 
-  group.add(plinth, body, cap, inlay);
+  group.add(plinth, body, cap, pad);
 
-  // 4 tiny corner merlons (keeps center clear for tower mounting)
-  const merlonMat = stdMat(0xb2a898, 0.8, 0.0);
+  // 4 chunky corner merlons tinted with the piece's cap color
+  const merlonMat = stdMat(capColor, 0.52, 0.04);
   const offset = 0.37;
   for (const [mx, mz] of [[-offset, -offset], [offset, -offset], [-offset, offset], [offset, offset]]) {
     const m = new THREE.Mesh(geos.wallMerlon, merlonMat);
-    m.position.set(mx, WALL_HEIGHT + 0.06, mz);
+    m.position.set(mx, WALL_HEIGHT + 0.065, mz);
     m.castShadow = true;
     m.receiveShadow = true;
     group.add(m);
@@ -233,77 +272,84 @@ export function createWallBlockMesh(colorHex = '#8590a8') {
 }
 
 /**
- * Thronefall-style miniature watchtower with ballista turret and fluttering banner.
+ * Chunky Fat Princess Adventures-style ballista watchtower.
  */
 export function createArrowTowerMesh() {
   const group = new THREE.Group();
 
   const plinth = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.32, 0.4, 0.36, 8),
-    stdMat(0x888175, 0.82, 0.0)
+    new THREE.CylinderGeometry(0.32, 0.4, 0.38, 8),
+    stdMat(0xe6dcc8, 0.8, 0.0)
   );
-  plinth.position.y = 0.18;
+  plinth.position.y = 0.19;
   plinth.castShadow = true;
   plinth.receiveShadow = true;
   group.add(plinth);
 
-  const woodDeck = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.38, 0.34, 0.12, 8),
-    stdMat(0x6e4f34, 0.85, 0.0)
+  const trim = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.38, 0.36, 0.11, 8),
+    stdMat(0x2e70db, 0.55, 0.08)
   );
-  woodDeck.position.y = 0.4;
-  woodDeck.castShadow = true;
+  trim.position.y = 0.42;
+  trim.castShadow = true;
+  group.add(trim);
+
+  const woodDeck = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.34, 0.32, 0.08, 8),
+    stdMat(0x875c36, 0.82, 0.0)
+  );
+  woodDeck.position.y = 0.48;
   woodDeck.receiveShadow = true;
   group.add(woodDeck);
 
   const turret = new THREE.Group();
-  turret.position.y = 0.56;
+  turret.position.y = 0.62;
 
   const housing = new THREE.Mesh(
     new THREE.BoxGeometry(0.32, 0.22, 0.34),
-    stdMat(0xc99a44, 0.36, 0.72)
+    stdMat(0xf0b932, 0.34, 0.68)
   );
   housing.castShadow = true;
   turret.add(housing);
 
   const bow = new THREE.Group();
   const stock = new THREE.Mesh(
-    new THREE.BoxGeometry(0.11, 0.08, 0.48),
-    stdMat(0x5e4128, 0.8, 0.0)
+    new THREE.BoxGeometry(0.11, 0.09, 0.5),
+    stdMat(0x6e4728, 0.8, 0.0)
   );
   stock.position.set(0, 0.05, 0.2);
   stock.castShadow = true;
 
   const arms = new THREE.Mesh(
-    new THREE.BoxGeometry(0.58, 0.07, 0.08),
-    stdMat(0x855c34, 0.72, 0.0)
+    new THREE.BoxGeometry(0.62, 0.075, 0.09),
+    stdMat(0x9c6838, 0.72, 0.0)
   );
-  arms.position.set(0, 0.05, 0.36);
+  arms.position.set(0, 0.05, 0.37);
   arms.castShadow = true;
 
   const bolt = new THREE.Mesh(
-    new THREE.ConeGeometry(0.055, 0.26, 4),
-    stdMat(0x5ce9ff, 0.25, 0.0, { emissive: 0x20a4cc, emissiveIntensity: 0.7 })
+    new THREE.ConeGeometry(0.06, 0.28, 4),
+    stdMat(0x45e2ff, 0.22, 0.0, { emissive: 0x1898c9, emissiveIntensity: 0.75 })
   );
   bolt.rotation.x = Math.PI / 2;
-  bolt.position.set(0, 0.11, 0.38);
+  bolt.position.set(0, 0.12, 0.4);
   bow.add(stock, arms, bolt);
   turret.add(bow);
   group.add(turret);
 
-  // Small royal-blue fluttering pennant pole at back corner
+  // Royal-blue fluttering pennant pole
   const pole = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.02, 0.02, 0.62, 5),
-    stdMat(0x47382b, 0.85, 0.0)
+    new THREE.CylinderGeometry(0.022, 0.022, 0.64, 5),
+    stdMat(0x5a4028, 0.85, 0.0)
   );
-  pole.position.set(-0.28, 0.72, -0.24);
+  pole.position.set(-0.28, 0.76, -0.24);
   group.add(pole);
 
   const flag = new THREE.Mesh(
-    new THREE.BoxGeometry(0.24, 0.13, 0.025),
-    stdMat(0x3a7fe8, 0.68, 0.0)
+    new THREE.BoxGeometry(0.26, 0.14, 0.025),
+    stdMat(0x2e70db, 0.6, 0.0)
   );
-  flag.position.set(-0.16, 0.94, -0.24);
+  flag.position.set(-0.15, 0.99, -0.24);
   flag.castShadow = true;
   group.add(flag);
 
@@ -311,7 +357,7 @@ export function createArrowTowerMesh() {
 }
 
 /**
- * Distinct low-poly enemies with facing orientation along +Z local forward.
+ * Cute-chibi stylized Low-Poly enemies with strong silhouette contrast on sunny grass.
  */
 export function createEnemyMesh(enemy) {
   const geos = getSharedGeos();
@@ -330,79 +376,76 @@ export function createEnemyMesh(enemy) {
   };
 
   if (enemy.type === 'runner') {
-    // Sleek amber raider / hound
-    const mainMat = registerMat(stdMat(enemy.color, 0.68, 0.0));
-    const darkMat = registerMat(stdMat(0x613816, 0.8, 0.0));
+    const mainMat = registerMat(stdMat(enemy.color, 0.62, 0.0));
+    const darkMat = registerMat(stdMat(0x5c2e10, 0.8, 0.0));
 
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.24, 0.56), mainMat);
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.26, 0.56), mainMat);
     torso.position.y = 0.24;
     torso.castShadow = true;
-    const snout = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.26, 4), mainMat);
-    snout.rotation.x = Math.PI / 2;
-    snout.position.set(0, 0.28, 0.36);
-    snout.castShadow = true;
-    const earL = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.18, 4), darkMat);
-    earL.position.set(-0.11, 0.42, 0.16);
+    const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.22, 0), mainMat);
+    head.position.set(0, 0.38, 0.24);
+    head.castShadow = true;
+    const earL = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.22, 4), darkMat);
+    earL.position.set(-0.13, 0.56, 0.2);
     const earR = earL.clone();
-    earR.position.x = 0.11;
-    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.24, 4), darkMat);
+    earR.position.x = 0.13;
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.26, 4), darkMat);
     tail.rotation.x = -Math.PI * 0.65;
     tail.position.set(0, 0.28, -0.34);
-    bodyGroup.add(torso, snout, earL, earR, tail);
+    bodyGroup.add(torso, head, earL, earR, tail);
   } else if (enemy.type === 'armored') {
-    // Heavy steel vanguard with horned helm & tower shield
-    const armorMat = registerMat(stdMat(enemy.color, 0.36, 0.72));
-    const trimMat = registerMat(stdMat(0x4a5261, 0.45, 0.65));
-    const visorMat = stdMat(0xff5245, 0.3, 0.0, { emissive: 0xcc2218, emissiveIntensity: 0.9 });
+    const armorMat = registerMat(stdMat(enemy.color, 0.38, 0.68));
+    const trimMat = registerMat(stdMat(0x3a4252, 0.48, 0.62));
+    const visorMat = stdMat(0xff4238, 0.25, 0.0, { emissive: 0xc91e14, emissiveIntensity: 0.8 });
 
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.48, 0.38), armorMat);
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.48, 0.4), armorMat);
     torso.position.y = 0.32;
     torso.castShadow = true;
-    const helm = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.28, 0.32), armorMat);
-    helm.position.y = 0.68;
+    const helm = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.36, 0.38), armorMat);
+    helm.position.y = 0.72;
     helm.castShadow = true;
-    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.06, 0.05), visorMat);
-    visor.position.set(0, 0.69, 0.17);
-    const pauldronL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 0.28), trimMat);
-    pauldronL.position.set(-0.31, 0.48, 0);
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.07, 0.06), visorMat);
+    visor.position.set(0, 0.73, 0.2);
+    const pauldronL = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.3), trimMat);
+    pauldronL.position.set(-0.34, 0.5, 0);
     pauldronL.castShadow = true;
     const pauldronR = pauldronL.clone();
-    pauldronR.position.x = 0.31;
-    const shield = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.46, 0.09), trimMat);
-    shield.position.set(0.16, 0.34, 0.24);
+    pauldronR.position.x = 0.34;
+    const shield = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.5, 0.1), trimMat);
+    shield.position.set(0.18, 0.35, 0.26);
     shield.castShadow = true;
-    const hornL = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.18, 4), trimMat);
-    hornL.position.set(-0.18, 0.88, 0);
+    const hornL = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.22, 4), stdMat(0xeee2c8, 0.7, 0.0));
+    hornL.position.set(-0.22, 0.94, 0);
     hornL.rotation.z = 0.45;
     const hornR = hornL.clone();
-    hornR.position.x = 0.18;
+    hornR.position.x = 0.22;
     hornR.rotation.z = -0.45;
     bodyGroup.add(torso, helm, visor, pauldronL, pauldronR, shield, hornL, hornR);
   } else {
-    // Chunky crimson goblin grunt with club & bright eyes
-    const skinMat = registerMat(stdMat(enemy.color, 0.72, 0.0));
-    const clothMat = registerMat(stdMat(0x5c2329, 0.88, 0.0));
-    const woodMat = stdMat(0x704e32, 0.85, 0.0);
-    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffe46b });
+    // Chunky chibi crimson goblin grunt
+    const skinMat = registerMat(stdMat(enemy.color, 0.65, 0.0));
+    const clothMat = registerMat(stdMat(0x631e2c, 0.85, 0.0));
+    const woodMat = stdMat(0x78502e, 0.84, 0.0);
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xfff080 });
 
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.32, 0.32), clothMat);
-    body.position.y = 0.2;
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.3, 0.34), clothMat);
+    body.position.y = 0.19;
     body.castShadow = true;
-    const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.21, 0), skinMat);
-    head.position.y = 0.48;
+    const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.26, 0), skinMat);
+    head.position.y = 0.5;
     head.castShadow = true;
-    const earL = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.18, 4), skinMat);
-    earL.position.set(-0.22, 0.52, 0);
-    earL.rotation.z = 0.9;
+    const earL = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.22, 4), skinMat);
+    earL.position.set(-0.27, 0.54, 0);
+    earL.rotation.z = 0.95;
     const earR = earL.clone();
-    earR.position.x = 0.22;
-    earR.rotation.z = -0.9;
-    const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.05, 0.04), eyeMat);
-    eyeL.position.set(-0.07, 0.5, 0.18);
+    earR.position.x = 0.27;
+    earR.rotation.z = -0.95;
+    const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.06, 0.05), eyeMat);
+    eyeL.position.set(-0.08, 0.52, 0.22);
     const eyeR = eyeL.clone();
-    eyeR.position.x = 0.07;
-    const club = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.03, 0.38, 5), woodMat);
-    club.position.set(0.25, 0.34, 0.14);
+    eyeR.position.x = 0.08;
+    const club = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.035, 0.42, 5), woodMat);
+    club.position.set(0.28, 0.34, 0.14);
     club.rotation.x = 0.55;
     club.castShadow = true;
     bodyGroup.add(body, head, earL, earR, eyeL, eyeR, club);
@@ -410,14 +453,14 @@ export function createEnemyMesh(enemy) {
 
   // Billboarded micro HP bar
   const hpBarGroup = new THREE.Group();
-  hpBarGroup.position.y = (enemy.type === 'armored' ? 1.12 : 0.9) * enemy.scale;
+  hpBarGroup.position.y = (enemy.type === 'armored' ? 1.2 : 0.98) * enemy.scale;
   const bg = new THREE.Mesh(
     geos.hpBg,
-    new THREE.MeshBasicMaterial({ color: 0x101320, side: THREE.DoubleSide })
+    new THREE.MeshBasicMaterial({ color: 0x1a1e2e, side: THREE.DoubleSide })
   );
   const hpFill = new THREE.Mesh(
     geos.hpFill,
-    new THREE.MeshBasicMaterial({ color: 0x56f08c, side: THREE.DoubleSide })
+    new THREE.MeshBasicMaterial({ color: 0x45f086, side: THREE.DoubleSide })
   );
   hpFill.position.z = 0.01;
   hpBarGroup.add(bg, hpFill);
@@ -427,16 +470,98 @@ export function createEnemyMesh(enemy) {
 }
 
 /**
- * Small floating faceted octahedron hovering above unoccupied bonus pedestals.
+ * Reusable storybook tree (both rounded oak puffs and conical pines).
+ * Used for real obstacle cells inside the arena AND surrounding countryside.
  */
-export function createBonusCrystalMesh(bonusType) {
-  const geos = getSharedGeos();
-  const isRange = bonusType === BONUS.RANGE;
-  const color = isRange ? 0x45e8ff : 0xffcc4d;
-  const emissive = isRange ? 0x1185a8 : 0xa8640d;
-  const mat = stdMat(color, 0.2, 0.0, { emissive, emissiveIntensity: 1.1 });
-  const mesh = new THREE.Mesh(geos.bonusCrystal, mat);
-  mesh.scale.set(0.85, 1.35, 0.85);
-  mesh.position.y = 0.44;
-  return mesh;
+export function createStorybookTree(rng, scale = 1, variant = 'auto') {
+  const g = new THREE.Group();
+  const pick = variant === 'auto' ? (rng() < 0.5 ? 'oak' : 'pine') : variant;
+  const greens = [0x3d8c3a, 0x4ca345, 0x5cb34d, 0x357d36];
+  const leafColor = greens[Math.floor(rng() * greens.length)];
+  const leafMat = stdMat(leafColor, 0.82, 0.0);
+  const trunkMat = stdMat(0x70492b, 0.88, 0.0);
+
+  if (pick === 'oak') {
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 0.58, 6), trunkMat);
+    trunk.position.y = 0.29;
+    trunk.castShadow = true;
+    trunk.receiveShadow = true;
+    g.add(trunk);
+
+    const crownMain = new THREE.Mesh(new THREE.DodecahedronGeometry(0.42, 0), leafMat);
+    crownMain.position.set(0, 0.84, 0);
+    crownMain.scale.set(1.06, 0.92, 1.02);
+    crownMain.rotation.set(rng() * 0.6, rng() * 3, rng() * 0.4);
+    crownMain.castShadow = true;
+    crownMain.receiveShadow = true;
+
+    const puffA = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(0.28, 0),
+      stdMat(0x63ba52, 0.8, 0.0)
+    );
+    puffA.position.set(0.22, 0.96, 0.16);
+    puffA.castShadow = true;
+
+    const puffB = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(0.24, 0),
+      stdMat(0x3b8a39, 0.84, 0.0)
+    );
+    puffB.position.set(-0.22, 0.72, -0.14);
+    puffB.castShadow = true;
+
+    g.add(crownMain, puffA, puffB);
+  } else {
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.14, 0.48, 5), trunkMat);
+    trunk.position.y = 0.24;
+    trunk.castShadow = true;
+    g.add(trunk);
+
+    const tiers = [
+      [0.48, 0.72, 0.64],
+      [0.37, 0.62, 1.05],
+      [0.24, 0.48, 1.4],
+    ];
+    for (const [r, h, y] of tiers) {
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(r, h, 6), leafMat);
+      cone.position.y = y;
+      cone.rotation.y = rng() * Math.PI;
+      cone.castShadow = true;
+      cone.receiveShadow = true;
+      g.add(cone);
+    }
+  }
+
+  g.scale.setScalar(scale);
+  return g;
+}
+
+/**
+ * Reusable storybook Low-Poly mossy boulder.
+ * Used for real obstacle cells inside the arena AND surrounding meadow.
+ */
+export function createStorybookRock(rng, scale = 1) {
+  const g = new THREE.Group();
+  const rockMat = stdMat(0x9a9992, 0.86, 0.0);
+  const darkRock = stdMat(0x7d7d76, 0.9, 0.0);
+  const mossMat = stdMat(0x52a142, 0.86, 0.0);
+
+  const main = new THREE.Mesh(new THREE.DodecahedronGeometry(0.4, 0), rockMat);
+  main.position.set(0, 0.3, 0);
+  main.scale.set(1.08, 0.92, 1.0);
+  main.rotation.set(rng() * 1.2, rng() * 2.5, rng() * 0.5);
+  main.castShadow = true;
+  main.receiveShadow = true;
+
+  const side = new THREE.Mesh(new THREE.DodecahedronGeometry(0.24, 0), darkRock);
+  side.position.set(0.24, 0.18, 0.2);
+  side.castShadow = true;
+  side.receiveShadow = true;
+
+  const moss = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.09, 0.26), mossMat);
+  moss.position.set(-0.08, 0.56, 0.02);
+  moss.rotation.y = rng() * 1.2;
+
+  g.add(main, side, moss);
+  g.scale.setScalar(scale);
+  return g;
 }
