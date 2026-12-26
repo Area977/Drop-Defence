@@ -1,0 +1,191 @@
+// Drop Defence v3.0 — Obsidian-and-brass responsive HUD (M1 Greybox)
+import { TETROMINOES, TOWERS, rotateOffsets } from '../core/constants.js';
+
+function makeMiniShapeSvg(shapeId, rotation) {
+  const def = TETROMINOES[shapeId];
+  if (!def) return '';
+  const pts = rotateOffsets(def.cells, rotation);
+  let maxX = 0;
+  let maxY = 0;
+  for (const [x, y] of pts) {
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  }
+  const sz = 11;
+  const pad = 2;
+  const w = (maxX + 1) * sz + pad * 2;
+  const h = (maxY + 1) * sz + pad * 2;
+  const rects = pts
+    .map(
+      ([x, y]) =>
+        `<rect x="${pad + x * sz}" y="${pad + y * sz}" width="${sz - 1.5}" height="${sz - 1.5}" rx="1.8" fill="${def.color}" stroke="#0e1222" stroke-width="1"/>`
+    )
+    .join('');
+  return `<svg viewBox="0 0 ${w} ${h}" width="${Math.min(44, w)}" height="${Math.min(34, h)}">${rects}</svg>`;
+}
+
+export class HudController {
+  constructor(root, state, actions) {
+    this.root = root;
+    this.state = state;
+    this.actions = actions;
+    this.toastTimer = null;
+    this.renderShell();
+  }
+
+  renderShell() {
+    this.root.innerHTML = `
+      <header class="hud-top">
+        <div class="hud-group">
+          <div class="badge badge-hp" title="灰燼核心生命">❤️ <span id="hud-hp"></span></div>
+          <div class="badge badge-gold" title="金幣">🪙 <span id="hud-gold"></span></div>
+          <div class="badge" title="波次">⚔️ <span id="hud-wave"></span></div>
+          <div class="badge badge-path" id="hud-path-badge" title="怪物總路徑長度">🧭 <span id="hud-path"></span></div>
+        </div>
+        <div class="hud-group">
+          <button class="hud-btn" id="btn-cam-l" title="鏡頭左轉 90° (Q)">⟲ Q</button>
+          <button class="hud-btn" id="btn-cam-r" title="鏡頭右轉 90° (E)">E ⟳</button>
+          <button class="hud-btn" id="btn-speed" title="切換倍速">1×</button>
+          <button class="hud-btn" id="btn-mute" title="靜音切換">🔊</button>
+        </div>
+      </header>
+
+      <div id="hud-toast" class="hud-toast" aria-live="polite"></div>
+
+      <div id="hud-overlay" class="hud-overlay hidden">
+        <div class="overlay-card">
+          <h2 id="overlay-title"></h2>
+          <p id="overlay-sub"></p>
+          <button class="cta-btn" id="btn-restart">再戰一局</button>
+        </div>
+      </div>
+
+      <footer class="hud-bottom">
+        <div class="dock-panel">
+          <div class="tool-toggle">
+            <button class="tool-btn active" id="tool-block">🧱 石牆</button>
+            <button class="tool-btn" id="tool-tower">🏹 箭塔 <small>${TOWERS.arrow.cost}g</small></button>
+          </div>
+          <div class="hand-bar" id="hand-bar"></div>
+          <div class="dock-actions">
+            <button class="hud-btn" id="btn-rotate" title="旋轉方塊 (R)">↻ R</button>
+            <button class="hud-btn confirm-btn hidden" id="btn-confirm">✓ 確認放置</button>
+            <button class="cta-btn" id="btn-wave">開波 (Space)</button>
+          </div>
+        </div>
+      </footer>
+    `;
+
+    this.$hp = this.root.querySelector('#hud-hp');
+    this.$gold = this.root.querySelector('#hud-gold');
+    this.$wave = this.root.querySelector('#hud-wave');
+    this.$path = this.root.querySelector('#hud-path');
+    this.$pathBadge = this.root.querySelector('#hud-path-badge');
+    this.$speed = this.root.querySelector('#btn-speed');
+    this.$mute = this.root.querySelector('#btn-mute');
+    this.$toolBlock = this.root.querySelector('#tool-block');
+    this.$toolTower = this.root.querySelector('#tool-tower');
+    this.$handBar = this.root.querySelector('#hand-bar');
+    this.$btnRotate = this.root.querySelector('#btn-rotate');
+    this.$btnConfirm = this.root.querySelector('#btn-confirm');
+    this.$btnWave = this.root.querySelector('#btn-wave');
+    this.$toast = this.root.querySelector('#hud-toast');
+    this.$overlay = this.root.querySelector('#hud-overlay');
+    this.$overlayTitle = this.root.querySelector('#overlay-title');
+    this.$overlaySub = this.root.querySelector('#overlay-sub');
+
+    this.root.querySelector('#btn-cam-l').addEventListener('click', () => this.actions.rotateCamera(-1));
+    this.root.querySelector('#btn-cam-r').addEventListener('click', () => this.actions.rotateCamera(1));
+    this.$speed.addEventListener('click', () => this.actions.toggleSpeed());
+    this.$mute.addEventListener('click', () => this.actions.toggleMute());
+    this.$toolBlock.addEventListener('click', () => this.actions.setTool('block'));
+    this.$toolTower.addEventListener('click', () => this.actions.setTool('tower'));
+    this.$btnRotate.addEventListener('click', () => this.actions.rotateBlock());
+    this.$btnConfirm.addEventListener('click', () => this.actions.confirmTouch());
+    this.$btnWave.addEventListener('click', () => this.actions.startWave());
+    this.root.querySelector('#btn-restart').addEventListener('click', () => this.actions.restart());
+
+    this.sync();
+  }
+
+  sync(preview = null) {
+    const s = this.state;
+    this.$hp.textContent = `${s.coreHp}/${s.maxCoreHp}`;
+    this.$gold.textContent = `${s.gold}`;
+    const shownWave = Math.min(s.waveIndex + 1, s.waves.length);
+    this.$wave.textContent = `${shownWave}/${s.waves.length}`;
+
+    if (preview && preview.ok && preview.delta !== 0) {
+      const sign = preview.delta > 0 ? '+' : '';
+      this.$path.textContent = `${s.totalPathLength} → ${preview.nextDist} (${sign}${preview.delta})`;
+      this.$pathBadge.classList.add('badge-boost');
+      this.$pathBadge.classList.remove('badge-warn');
+    } else if (preview && !preview.ok) {
+      this.$path.textContent = `${s.totalPathLength}（不可放）`;
+      this.$pathBadge.classList.add('badge-warn');
+      this.$pathBadge.classList.remove('badge-boost');
+    } else {
+      this.$path.textContent = `${s.totalPathLength} 格`;
+      this.$pathBadge.classList.remove('badge-boost', 'badge-warn');
+    }
+
+    this.$speed.textContent = `${s.speed}×`;
+    this.$toolBlock.classList.toggle('active', s.tool === 'block');
+    this.$toolTower.classList.toggle('active', s.tool === 'tower');
+    this.$btnRotate.style.display = s.tool === 'block' ? '' : 'none';
+    this.$handBar.style.display = s.tool === 'block' ? 'flex' : 'none';
+
+    this.$handBar.innerHTML = s.hand
+      .map(
+        (card, idx) =>
+          `<button class="card-chip ${idx === s.selectedHandIndex ? 'selected' : ''}" data-idx="${idx}" title="選擇方塊 ${card.shapeId}">
+            ${makeMiniShapeSvg(card.shapeId, idx === s.selectedHandIndex ? s.rotation : 0)}
+            <span>${card.shapeId}</span>
+          </button>`
+      )
+      .join('');
+
+    this.$handBar.querySelectorAll('.card-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.actions.selectCard(Number(btn.dataset.idx));
+      });
+    });
+
+    if (s.phase === 'prep') {
+      this.$btnWave.disabled = false;
+      this.$btnWave.textContent = `開波 ${shownWave} (Space)`;
+    } else if (s.phase === 'combat') {
+      this.$btnWave.disabled = true;
+      this.$btnWave.textContent = `戰鬥中 (${s.enemies.length + s.spawnQueue.length})`;
+    } else {
+      this.$btnWave.disabled = true;
+      this.$btnWave.textContent = s.phase === 'victory' ? '已通關' : '核心陷落';
+    }
+
+    if (s.phase === 'victory' || s.phase === 'defeat') {
+      this.$overlay.classList.remove('hidden');
+      this.$overlayTitle.textContent = s.phase === 'victory' ? '🎉 守城勝利！' : '💥 灰燼核心熄滅';
+      this.$overlaySub.textContent = `最終迷宮總長度：${s.totalPathLength} 格 · 剩餘金幣：${s.gold}g`;
+    } else {
+      this.$overlay.classList.add('hidden');
+    }
+  }
+
+  setMuteIcon(muted) {
+    this.$mute.textContent = muted ? '🔇' : '🔊';
+  }
+
+  showConfirmButton(visible) {
+    this.$btnConfirm.classList.toggle('hidden', !visible);
+  }
+
+  showToast(msg, tone = 'info') {
+    if (!msg) return;
+    this.$toast.textContent = msg;
+    this.$toast.className = `hud-toast show ${tone}`;
+    clearTimeout(this.toastTimer);
+    this.toastTimer = setTimeout(() => {
+      this.$toast.classList.remove('show');
+    }, 1800);
+  }
+}
