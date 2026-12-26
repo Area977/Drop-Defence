@@ -1,23 +1,29 @@
-// Drop Defence v3.0 — Three.js r187 2.5D Low-Poly diorama renderer (M1.2 Refinement)
+// Drop Defence v3.0 — Three.js r187 Outdoor Storybook 2.5D Low-Poly renderer (M1.3)
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { BONUS, CELL, TOWERS } from '../core/constants.js';
+import { CELL, TETROMINOES, TOWERS } from '../core/constants.js';
 import { cellIndex } from '../core/pathfinding.js';
-import { buildIslandEnvironment } from './environment.js';
+import { buildOutdoorEnvironment } from './environment.js';
 import {
   WALL_HEIGHT,
   createArrowTowerMesh,
-  createEmberCoreMesh,
+  createCastleCoreMesh,
   createEnemyMesh,
   createSpawnPortalMesh,
   createWallBlockMesh,
 } from './meshes.js';
 import { FiberPathLayer } from './pathRibbon.js';
 
-const ELEV_25D_RAD = THREE.MathUtils.degToRad(40);
-const ELEV_TOPDOWN_RAD = Math.PI / 2 - 0.008; // avoid gimbal flip while staying strictly North-up
-const CAMERA_DIST = 30;
-const INITIAL_YAW = 0.24;
+export const ELEV_MIN_DEG = 45;
+export const ELEV_MAX_DEG = 55;
+export const ELEV_DEFAULT_DEG = 50;
+
+const ELEV_MIN_RAD = THREE.MathUtils.degToRad(ELEV_MIN_DEG);
+const ELEV_MAX_RAD = THREE.MathUtils.degToRad(ELEV_MAX_DEG);
+const ELEV_DEFAULT_RAD = THREE.MathUtils.degToRad(ELEV_DEFAULT_DEG);
+const ELEV_TOPDOWN_RAD = Math.PI / 2 - 0.008;
+const CAMERA_DIST = 31;
+const INITIAL_YAW = 0.22;
 
 export class DioramaRenderer {
   constructor(canvas, state, callbacks = {}) {
@@ -28,18 +34,20 @@ export class DioramaRenderer {
     this.originX = (state.cols - 1) / 2;
     this.originZ = (state.rows - 1) / 2;
 
-    // Dual-mode camera: 2.5D free 360° horizontal orbit (locked pitch) ⇄ fixed North-up Top-Down
+    // Dual-mode camera: 2.5D free 360° yaw + 45°-55° pitch ⇄ locked North-up Top-Down
     this.cameraMode = '2.5d';
     this.cameraYaw = INITIAL_YAW;
     this.targetYaw = INITIAL_YAW;
     this.saved25dYaw = INITIAL_YAW;
-    this.cameraElev = ELEV_25D_RAD;
-    this.targetElev = ELEV_25D_RAD;
+    this.cameraElev = ELEV_DEFAULT_RAD;
+    this.targetElev = ELEV_DEFAULT_RAD;
+    this.saved25dElev = ELEV_DEFAULT_RAD;
     this.topDownBlend = 0;
 
-    // Trauma-based smooth screen shake (game-feel)
+    // Trauma-based smooth screen shake
     this.trauma = 0;
     this.shakeTime = 0;
+    this.gateFlash = 0;
 
     this.hoveredCell = null;
     this.selectedCell = null;
@@ -79,7 +87,7 @@ export class DioramaRenderer {
     const room = new RoomEnvironment();
     this.envTex = pmrem.fromScene(room, 0.04).texture;
     this.scene.environment = this.envTex;
-    this.scene.environmentIntensity = 0.3;
+    this.scene.environmentIntensity = 0.24;
     room.dispose();
     pmrem.dispose();
   }
@@ -95,15 +103,15 @@ export class DioramaRenderer {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap; // soft since r182
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.04;
 
+    // Bright sunny storybook sky (Fat Princess Adventures)
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x1b293d);
-    this.scene.fog = new THREE.FogExp2(0x1b293d, 0.0085);
+    this.scene.background = new THREE.Color(0x7cc4f5);
+    this.scene.fog = new THREE.FogExp2(0x9fd3f5, 0.0052);
 
     this.initEnvironmentIBL();
 
-    // Orthographic camera keeps true 2.5D tabletop proportions
     this.frustumHalf = this.computeFrustumHalf(this.topDownBlend);
     this.targetFrustumHalf = this.frustumHalf;
     const aspect = window.innerWidth / Math.max(1, window.innerHeight);
@@ -113,38 +121,33 @@ export class DioramaRenderer {
       this.frustumHalf,
       -this.frustumHalf,
       0.5,
-      110
+      120
     );
     this.updateCameraTransform(0.016, true);
 
-    // Golden-dusk Thronefall-inspired lighting rig (r155+ physical units)
-    const hemi = new THREE.HemisphereLight(0x9bcaff, 0x5c4636, 1.25);
+    // Cheerful daytime outdoor lighting rig
+    const hemi = new THREE.HemisphereLight(0xc2e9ff, 0x6f9e4c, 1.35);
     this.scene.add(hemi);
 
-    const key = new THREE.DirectionalLight(0xffe4b8, 2.85);
-    key.position.set(12, 20, 11);
-    key.castShadow = true;
-    key.shadow.mapSize.set(2048, 2048);
-    key.shadow.bias = -0.0004;
-    key.shadow.normalBias = 0.035;
-    const sc = key.shadow.camera;
+    const sun = new THREE.DirectionalLight(0xfff5db, 2.75);
+    sun.position.set(14, 26, 13);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.035;
+    const sc = sun.shadow.camera;
     sc.near = 2;
-    sc.far = 56;
-    const span = Math.max(this.state.cols, this.state.rows) * 0.92;
+    sc.far = 68;
+    const span = Math.max(this.state.cols, this.state.rows) * 1.05;
     sc.left = -span;
     sc.right = span;
     sc.top = span;
     sc.bottom = -span;
-    this.scene.add(key);
+    this.scene.add(sun);
 
-    const rim = new THREE.DirectionalLight(0x63a6eb, 0.75);
-    rim.position.set(-14, 10, -12);
-    this.scene.add(rim);
-
-    const coreCenter = this.getCoreWorldCenter();
-    this.coreLight = new THREE.PointLight(0xff8c38, 6.5, 10.5, 1.7);
-    this.coreLight.position.set(coreCenter.x, 1.9, coreCenter.z);
-    this.scene.add(this.coreLight);
+    const fill = new THREE.DirectionalLight(0x9bd2ff, 0.55);
+    fill.position.set(-14, 14, -12);
+    this.scene.add(fill);
 
     // Layer groups
     this.wallGroup = new THREE.Group();
@@ -154,31 +157,65 @@ export class DioramaRenderer {
     this.fxGroup = new THREE.Group();
     this.previewGroup = new THREE.Group();
 
-    // Dual Fiber-Optic traveling light path ribbons (calm readable pulse)
+    // Unmistakable danger-crimson monster fiber-optic routes -> Castle Keep
     this.activePathLayer = new FiberPathLayer({
-      yHeight: 0.06,
-      halfWidth: 0.165,
+      yHeight: 0.055,
+      halfWidth: 0.175,
       speed: 2.2,
       spacing: 4.8,
       pulseLen: 2.3,
-      baseColor: 0xe39430,
-      pulseColor: 0xfff8d6,
+      baseColor: 0xc92238,
+      pulseColor: 0xffe4e8,
       opacity: 0.96,
     });
+    // Sky-cyan preview route for placing walls on sunlit grass
     this.previewPathLayer = new FiberPathLayer({
-      yHeight: 0.115,
-      halfWidth: 0.185,
-      speed: 2.7,
+      yHeight: 0.11,
+      halfWidth: 0.195,
+      speed: 2.6,
       spacing: 4.6,
       pulseLen: 2.4,
-      baseColor: 0x28e69a,
-      pulseColor: 0xd8fff2,
+      baseColor: 0x169be8,
+      pulseColor: 0xe8fbff,
       opacity: 0.98,
     });
+
+    // True ground-projected circular tower attack range (exact XZ circle matching sim distance check!)
+    this.rangeIndicator = new THREE.Group();
+    const fillGeo = new THREE.CircleGeometry(1, 64);
+    fillGeo.rotateX(-Math.PI / 2);
+    this.rangeFill = new THREE.Mesh(
+      fillGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0x16a8ff,
+        transparent: true,
+        opacity: 0.18,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    this.rangeFill.renderOrder = 1;
+
+    const rimGeo = new THREE.RingGeometry(0.955, 1.0, 64);
+    rimGeo.rotateX(-Math.PI / 2);
+    this.rangeRim = new THREE.Mesh(
+      rimGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0x16a8ff,
+        transparent: true,
+        opacity: 0.88,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    this.rangeRim.renderOrder = 2;
+    this.rangeIndicator.add(this.rangeFill, this.rangeRim);
+    this.rangeIndicator.visible = false;
 
     this.scene.add(
       this.activePathLayer.group,
       this.previewPathLayer.group,
+      this.rangeIndicator,
       this.wallGroup,
       this.towerGroup,
       this.enemyGroup,
@@ -187,7 +224,6 @@ export class DioramaRenderer {
       this.fxGroup
     );
 
-    // Reusable geometries for preview/particles/projectiles
     this.previewBoxGeo = new THREE.BoxGeometry(0.92, WALL_HEIGHT, 0.92);
     this.projGeo = new THREE.SphereGeometry(0.11, 8, 6);
     this.particleGeo = new THREE.BoxGeometry(0.12, 0.12, 0.12);
@@ -196,25 +232,6 @@ export class DioramaRenderer {
     this.pointerNdc = new THREE.Vector2();
     this.groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     this.tmpVec = new THREE.Vector3();
-
-    this.buildAmbientEmbers();
-
-    // Range indicator ring for tower placement
-    const ringGeo = new THREE.RingGeometry(0.95, 1.0, 48);
-    ringGeo.rotateX(-Math.PI / 2);
-    this.rangeRing = new THREE.Mesh(
-      ringGeo,
-      new THREE.MeshBasicMaterial({
-        color: 0x4be8ff,
-        transparent: true,
-        opacity: 0.48,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      })
-    );
-    this.rangeRing.visible = false;
-    this.rangeRing.position.y = 0.08;
-    this.previewGroup.add(this.rangeRing);
 
     Object.assign(window, { renderer: this.renderer, scene: this.scene });
   }
@@ -232,10 +249,10 @@ export class DioramaRenderer {
 
   computeFrustumHalf(blend = 0) {
     const aspect = window.innerWidth / Math.max(1, window.innerHeight);
-    const padFactor25d = aspect < 0.85 ? 1.02 : 0.82;
+    const padFactor25d = aspect < 0.85 ? 0.98 : 0.78;
     const padFactorTop = aspect < 0.85 ? 0.72 : 0.66;
     const neededW = this.state.cols * THREE.MathUtils.lerp(padFactor25d, padFactorTop, blend) + 3.0;
-    const neededH = this.state.rows * THREE.MathUtils.lerp(0.76, 0.76, blend) + THREE.MathUtils.lerp(2.8, 3.8, blend);
+    const neededH = this.state.rows * THREE.MathUtils.lerp(0.76, 0.74, blend) + THREE.MathUtils.lerp(2.8, 3.6, blend);
     return Math.max(neededH, neededW / Math.max(0.42, aspect));
   }
 
@@ -244,8 +261,24 @@ export class DioramaRenderer {
       mode: this.cameraMode,
       yaw: this.cameraYaw,
       elev: this.cameraElev,
+      elevDeg: Math.round(THREE.MathUtils.radToDeg(this.targetElev)),
       lockedNorth: this.cameraMode === 'topdown',
     };
+  }
+
+  setElevationDeg(deg) {
+    if (this.cameraMode === 'topdown') return;
+    const clampedDeg = Math.max(ELEV_MIN_DEG, Math.min(ELEV_MAX_DEG, Number(deg) || ELEV_DEFAULT_DEG));
+    this.targetElev = THREE.MathUtils.degToRad(clampedDeg);
+    this.saved25dElev = this.targetElev;
+    this.callbacks.onCameraChange?.(this.getCameraState());
+  }
+
+  adjustElevation(deltaRad) {
+    if (this.cameraMode === 'topdown') return;
+    this.targetElev = Math.max(ELEV_MIN_RAD, Math.min(ELEV_MAX_RAD, this.targetElev + deltaRad));
+    this.saved25dElev = this.targetElev;
+    this.callbacks.onCameraChange?.(this.getCameraState());
   }
 
   setCameraMode(mode) {
@@ -254,12 +287,13 @@ export class DioramaRenderer {
     this.cameraMode = next;
     if (next === 'topdown') {
       this.saved25dYaw = this.targetYaw;
+      this.saved25dElev = Math.max(ELEV_MIN_RAD, Math.min(ELEV_MAX_RAD, this.targetElev));
       this.targetYaw = Math.round(this.cameraYaw / (Math.PI * 2)) * Math.PI * 2;
       this.targetElev = ELEV_TOPDOWN_RAD;
     } else {
       const k = Math.round((this.cameraYaw - this.saved25dYaw) / (Math.PI * 2));
       this.targetYaw = this.saved25dYaw + k * Math.PI * 2;
-      this.targetElev = ELEV_25D_RAD;
+      this.targetElev = Math.max(ELEV_MIN_RAD, Math.min(ELEV_MAX_RAD, this.saved25dElev));
     }
     this.targetFrustumHalf = this.computeFrustumHalf(next === 'topdown' ? 1 : 0);
     this.callbacks.onCameraChange?.(this.getCameraState());
@@ -287,7 +321,6 @@ export class DioramaRenderer {
       this.topDownBlend = desiredBlend;
       this.frustumHalf = this.targetFrustumHalf;
     } else {
-      // Frame-rate-independent exponential smoothing (camera-systems)
       const k = 1 - Math.exp(-11 * dt);
       this.cameraYaw += (this.targetYaw - this.cameraYaw) * k;
       this.cameraElev += (this.targetElev - this.cameraElev) * k;
@@ -303,7 +336,6 @@ export class DioramaRenderer {
     const horiz = Math.cos(this.cameraElev) * CAMERA_DIST;
     const y = Math.sin(this.cameraElev) * CAMERA_DIST;
 
-    // Smooth trauma² summed-sine camera shake (game-feel)
     let shakeX = 0;
     let shakeY = 0;
     if (this.trauma > 0) {
@@ -331,39 +363,33 @@ export class DioramaRenderer {
     this.camera.updateProjectionMatrix();
   }
 
-  buildAmbientEmbers() {
-    const count = 48;
-    const positions = new Float32Array(count * 3);
-    for (let i = 0; i < count; i++) {
-      positions[i * 3] = (Math.random() - 0.5) * (this.state.cols + 8);
-      positions[i * 3 + 1] = 0.5 + Math.random() * 5.2;
-      positions[i * 3 + 2] = (Math.random() - 0.5) * (this.state.rows + 8);
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    const mat = new THREE.PointsMaterial({
-      color: 0xffc66e,
-      size: 0.16,
-      transparent: true,
-      opacity: 0.62,
-      depthWrite: false,
-    });
-    this.embers = new THREE.Points(geo, mat);
-    this.scene.add(this.embers);
+  showRangeAt(col, row, radius, valid = true) {
+    // Ground-plane circle (y = 0.045) scaled equally in X & Z matches exact sim radius math!
+    this.rangeIndicator.position.copy(this.gridToWorld(col, row, 0.045));
+    this.rangeIndicator.scale.set(radius, 1, radius);
+    const hex = valid ? 0x16a8ff : 0xff3b52;
+    this.rangeFill.material.color.setHex(hex);
+    this.rangeFill.material.opacity = valid ? 0.18 : 0.2;
+    this.rangeRim.material.color.setHex(hex);
+    this.rangeIndicator.visible = true;
+  }
+
+  hideRange() {
+    this.rangeIndicator.visible = false;
   }
 
   buildBoard() {
-    // 1. Sculpted floating highland island courtyard & scenery
-    this.env = buildIslandEnvironment(this.state, (c, r, y = 0) => this.gridToWorld(c, r, y));
+    // 1. Bright sunny outdoor meadow valley + real tree/rock obstacle cells
+    this.env = buildOutdoorEnvironment(this.state, (c, r, y = 0) => this.gridToWorld(c, r, y));
     this.scene.add(this.env.group);
 
-    // 2. South 2x2 Ember Core Citadel
+    // 2. South 2x2 Medieval Storybook Castle Keep
     const coreCenter = this.getCoreWorldCenter();
-    this.coreRig = createEmberCoreMesh();
+    this.coreRig = createCastleCoreMesh();
     this.coreRig.group.position.copy(coreCenter);
     this.scene.add(this.coreRig.group);
 
-    // 3. North Spawn Portals facing South (+Z)
+    // 3. North Enemy War-Gates facing South (+Z)
     for (const s of this.state.spawns) {
       const portal = createSpawnPortalMesh();
       portal.group.position.copy(this.gridToWorld(s.col, s.row, 0));
@@ -378,10 +404,10 @@ export class DioramaRenderer {
     this.activePathLayer.setPaths(this.state.spawnPaths, (c, r, y) => this.gridToWorld(c, r, y));
   }
 
-  addWallMesh(col, row, colorHex = '#8590a8') {
+  addWallMesh(col, row, shapeDefOrColor) {
     const idx = cellIndex(col, row, this.state.cols);
     if (this.wallMeshes.has(idx)) return;
-    const g = createWallBlockMesh(colorHex);
+    const g = createWallBlockMesh(shapeDefOrColor);
     g.position.copy(this.gridToWorld(col, row, 0));
     this.wallMeshes.set(idx, g);
     this.wallGroup.add(g);
@@ -390,14 +416,13 @@ export class DioramaRenderer {
   syncPreview() {
     for (let i = this.previewGroup.children.length - 1; i >= 0; i--) {
       const child = this.previewGroup.children[i];
-      if (child === this.rangeRing) continue;
       this.previewGroup.remove(child);
       if (child.geometry && child.geometry !== this.previewBoxGeo) child.geometry.dispose();
       if (child.material) child.material.dispose();
     }
     this.previewPathLayer.setPaths(null, (c, r, y) => this.gridToWorld(c, r, y));
     this.activePathLayer.resetOpacity();
-    this.rangeRing.visible = false;
+    this.hideRange();
 
     const anchor = this.selectedCell || this.hoveredCell;
     if (!anchor) {
@@ -407,25 +432,38 @@ export class DioramaRenderer {
       return;
     }
 
+    const hoverIdx = cellIndex(anchor.col, anchor.row, this.state.cols);
+    const existingTowerId = this.state.towerGrid[hoverIdx];
+    const existingTower =
+      existingTowerId !== -1 ? this.state.towers.find((t) => t.id === existingTowerId) : null;
+
     if (this.state.tool === 'block') {
       if (this.state.phase !== 'prep' || this.state.hand.length === 0) {
         this.currentPreview = null;
+        if (existingTower) {
+          this.showRangeAt(existingTower.col, existingTower.row, existingTower.range, true);
+        }
         this.callbacks.onPreviewChange?.(null);
         return;
       }
       const preview = this.callbacks.getBlockPreview?.(anchor.col, anchor.row);
       this.currentPreview = preview;
       if (!preview || !preview.cells || preview.cells.length === 0) {
+        if (existingTower) {
+          this.showRangeAt(existingTower.col, existingTower.row, existingTower.range, true);
+        }
         this.callbacks.onPreviewChange?.(preview || null);
         return;
       }
 
+      // Valid ghost uses that tetromino's own unique color; invalid ghost turns vivid crimson
+      const tint = preview.ok ? new THREE.Color(preview.color) : new THREE.Color(0xff364c);
       const mat = new THREE.MeshStandardMaterial({
-        color: preview.ok ? 0x3ef0a0 : 0xff4659,
-        emissive: preview.ok ? 0x168052 : 0x80121f,
-        emissiveIntensity: 0.72,
+        color: tint,
+        emissive: tint,
+        emissiveIntensity: preview.ok ? 0.35 : 0.6,
         transparent: true,
-        opacity: 0.54,
+        opacity: preview.ok ? 0.62 : 0.58,
         depthWrite: false,
       });
 
@@ -437,36 +475,34 @@ export class DioramaRenderer {
       }
 
       if (preview.ok && preview.paths) {
-        this.activePathLayer.setOpacity(0.26);
+        this.activePathLayer.setOpacity(0.24);
         this.previewPathLayer.setPaths(preview.paths, (c, r, y) => this.gridToWorld(c, r, y));
       }
       this.callbacks.onPreviewChange?.(preview);
     } else {
+      // Tower tool: inspect existing tower range OR preview new tower placement
       const check = this.callbacks.getTowerPreview?.(anchor.col, anchor.row);
       this.previewTowerInfo = check;
-      const idx = cellIndex(anchor.col, anchor.row, this.state.cols);
-      const isWall = this.state.grid[idx] === CELL.WALL;
-      const y = isWall ? WALL_HEIGHT + 0.06 : 0.16;
-      const bonus = this.state.bonusGrid[idx];
+      const isWall = this.state.grid[hoverIdx] === CELL.WALL;
       const def = TOWERS[this.state.selectedTowerType] || TOWERS.arrow;
-      const range = def.range * (bonus === BONUS.RANGE ? 1.2 : 1.0);
 
-      const ghost = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.28, 0.36, 0.65, 8),
-        new THREE.MeshBasicMaterial({
-          color: check?.ok ? 0x4be8ff : 0xff4659,
-          transparent: true,
-          opacity: 0.65,
-          depthWrite: false,
-        })
-      );
-      ghost.position.copy(this.gridToWorld(anchor.col, anchor.row, y + 0.32));
-      this.previewGroup.add(ghost);
-
-      this.rangeRing.position.copy(this.gridToWorld(anchor.col, anchor.row, isWall ? WALL_HEIGHT + 0.09 : 0.18));
-      this.rangeRing.scale.set(range, range, 1);
-      this.rangeRing.material.color.setHex(check?.ok ? 0x4be8ff : 0xff4659);
-      this.rangeRing.visible = true;
+      if (existingTower) {
+        this.showRangeAt(existingTower.col, existingTower.row, existingTower.range, true);
+      } else {
+        const y = isWall ? WALL_HEIGHT + 0.06 : 0.04;
+        const ghost = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.28, 0.36, 0.65, 8),
+          new THREE.MeshBasicMaterial({
+            color: check?.ok ? 0x16a8ff : 0xff3b52,
+            transparent: true,
+            opacity: 0.68,
+            depthWrite: false,
+          })
+        );
+        ghost.position.copy(this.gridToWorld(anchor.col, anchor.row, y + 0.32));
+        this.previewGroup.add(ghost);
+        this.showRangeAt(anchor.col, anchor.row, def.range, !!check?.ok);
+      }
       this.callbacks.onPreviewChange?.(null);
     }
   }
@@ -510,10 +546,11 @@ export class DioramaRenderer {
   consumeEvents(events) {
     for (const ev of events) {
       if (ev.type === 'block_placed') {
+        const shapeDef = TETROMINOES[ev.shapeId] || ev.color;
         for (const c of ev.cells) {
-          this.addWallMesh(c.col, c.row, ev.color);
+          this.addWallMesh(c.col, c.row, shapeDef);
           const p = this.gridToWorld(c.col, c.row, WALL_HEIGHT * 0.5);
-          this.spawnBurst(p.x, p.y, p.z, 0xd8c39a, 5);
+          this.spawnBurst(p.x, p.y, p.z, ev.color || 0xf0e6d2, 5);
         }
         this.trauma = Math.min(1, this.trauma + 0.14);
         this.rebuildActivePaths();
@@ -521,15 +558,16 @@ export class DioramaRenderer {
       } else if (ev.type === 'tower_placed') {
         this.ensureTowerMesh(ev.tower);
         const p = this.gridToWorld(ev.tower.col, ev.tower.row, ev.tower.elevation + 0.4);
-        this.spawnBurst(p.x, p.y, p.z, 0x4be8ff, 8);
+        this.spawnBurst(p.x, p.y, p.z, 0x45d8ff, 8);
         this.syncPreview();
       } else if (ev.type === 'enemy_killed') {
         const p = this.gridToWorld(ev.enemy.x, ev.enemy.z, 0.35);
         this.spawnBurst(p.x, p.y, p.z, ev.enemy.color, 10);
       } else if (ev.type === 'core_hit') {
-        this.trauma = Math.min(1, this.trauma + 0.58);
+        this.trauma = Math.min(1, this.trauma + 0.55);
+        this.gateFlash = 1.0;
         const c = this.getCoreWorldCenter();
-        this.spawnBurst(c.x, 1.4, c.z, 0xff5a1f, 16);
+        this.spawnBurst(c.x, 1.2, c.z - 0.8, 0xff455a, 16);
       }
     }
   }
@@ -538,36 +576,27 @@ export class DioramaRenderer {
     this.updateCameraTransform(dt, false);
     this.callbacks.onCameraTick?.(this.getCameraState());
 
-    // Update sculpted environment animations (crystals, braziers, banners, clouds)
     this.env.update(dt, elapsed);
 
-    // Update fiber-optic traveling pulses
     this.activePathLayer.update(elapsed);
     this.previewPathLayer.update(elapsed);
 
-    // Core crystal hover & halo spin
+    // Castle banner flutter + gate hit flash
     if (this.coreRig) {
-      this.coreRig.crystal.rotation.y = elapsed * 0.85;
-      this.coreRig.crystal.position.y = 1.62 + Math.sin(elapsed * 2.2) * 0.13;
-      this.coreRig.halo.rotation.z = elapsed * 0.65;
-      this.coreRig.flame.scale.set(1, 0.9 + Math.sin(elapsed * 8.5) * 0.16, 1);
-      this.coreLight.intensity = 5.8 + Math.sin(elapsed * 3.4) * 1.1;
+      for (let i = 0; i < this.coreRig.flags.length; i++) {
+        this.coreRig.flags[i].rotation.y = Math.sin(elapsed * 3.0 + i) * 0.16;
+      }
+      if (this.gateFlash > 0) {
+        this.gateFlash = Math.max(0, this.gateFlash - dt * 3.2);
+        this.coreRig.gateFlashMat.emissive.setHex(0xff2e3c);
+        this.coreRig.gateFlashMat.emissiveIntensity = this.gateFlash * 1.4;
+      } else {
+        this.coreRig.gateFlashMat.emissiveIntensity = 0;
+      }
     }
 
-    // Spawn portal rings spin
     for (let i = 0; i < this.portalRings.length; i++) {
       this.portalRings[i].rotation.z = elapsed * (i % 2 === 0 ? 1.85 : -1.85);
-    }
-
-    // Ambient embers float gently upward
-    if (this.embers) {
-      const pos = this.embers.geometry.attributes.position;
-      for (let i = 0; i < pos.count; i++) {
-        let y = pos.getY(i) + dt * 0.36;
-        if (y > 6.0) y = 0.5;
-        pos.setY(i, y);
-      }
-      pos.needsUpdate = true;
     }
 
     // Wall drop-in pop animation
@@ -582,8 +611,7 @@ export class DioramaRenderer {
     }
 
     // Sync towers + banner flutter
-    for (let i = 0; i < this.state.towers.length; i++) {
-      const t = this.state.towers[i];
+    for (const t of this.state.towers) {
       const entry = this.ensureTowerMesh(t);
       entry.turret.rotation.y = t.angle;
       entry.bow.position.z = -t.recoil * 0.12;
@@ -603,8 +631,8 @@ export class DioramaRenderer {
       entry.hpBarGroup.quaternion.copy(this.camera.quaternion);
       const ratio = Math.max(0.02, e.hp / Math.max(1, e.maxHp));
       entry.hpFill.scale.x = ratio;
-      entry.hpFill.position.x = -(1 - ratio) * 0.3;
-      entry.hpFill.material.color.setHex(ratio > 0.5 ? 0x56f08c : ratio > 0.25 ? 0xf5c842 : 0xff4c5e);
+      entry.hpFill.position.x = -(1 - ratio) * 0.31;
+      entry.hpFill.material.color.setHex(ratio > 0.5 ? 0x45f086 : ratio > 0.25 ? 0xf5c842 : 0xff4c5e);
 
       for (let mIdx = 0; mIdx < entry.tintMaterials.length; mIdx++) {
         if (e.hitFlash > 0) {
@@ -630,7 +658,7 @@ export class DioramaRenderer {
       if (!m) {
         m = new THREE.Mesh(
           this.projGeo,
-          new THREE.MeshBasicMaterial({ color: 0x8ef5ff })
+          new THREE.MeshBasicMaterial({ color: 0x0ea5e9 })
         );
         this.projectileMeshes.set(p.id, m);
         this.projGroup.add(m);
@@ -701,12 +729,19 @@ export class DioramaRenderer {
       this.initEnvironmentIBL();
     };
 
+    this.onWheel = (e) => {
+      if (this.cameraMode !== '2.5d') return;
+      e.preventDefault();
+      this.adjustElevation(Math.sign(e.deltaY) * THREE.MathUtils.degToRad(1.5));
+    };
+
     this.onPointerDown = (e) => {
       this.dragState = {
         id: e.pointerId,
         startX: e.clientX,
         startY: e.clientY,
         lastX: e.clientX,
+        lastY: e.clientY,
         button: e.button,
         pointerType: e.pointerType,
         dragged: false,
@@ -728,12 +763,17 @@ export class DioramaRenderer {
         }
         if (this.dragState.dragged && this.cameraMode === '2.5d') {
           const stepDx = e.clientX - this.dragState.lastX;
+          const stepDy = e.clientY - this.dragState.lastY;
           this.dragState.lastX = e.clientX;
+          this.dragState.lastY = e.clientY;
           const sens = e.pointerType === 'touch' ? 0.009 : 0.0075;
           this.rotateYaw(-stepDx * sens);
+          // Allow vertical drag to tilt pitch smoothly within 45°-55°
+          this.adjustElevation(stepDy * 0.004);
           return;
         }
         this.dragState.lastX = e.clientX;
+        this.dragState.lastY = e.clientY;
       }
 
       if (e.pointerType === 'touch') return;
@@ -776,6 +816,7 @@ export class DioramaRenderer {
     window.addEventListener('resize', this.onResize);
     this.canvas.addEventListener('contextmenu', this.onContextMenu);
     this.canvas.addEventListener('webglcontextrestored', this.onContextRestored);
+    this.canvas.addEventListener('wheel', this.onWheel, { passive: false });
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
     this.canvas.addEventListener('pointermove', this.onPointerMove);
     this.canvas.addEventListener('pointerup', this.onPointerUp);
@@ -787,6 +828,7 @@ export class DioramaRenderer {
     window.removeEventListener('resize', this.onResize);
     this.canvas.removeEventListener('contextmenu', this.onContextMenu);
     this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
+    this.canvas.removeEventListener('wheel', this.onWheel);
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
     this.canvas.removeEventListener('pointermove', this.onPointerMove);
     this.canvas.removeEventListener('pointerup', this.onPointerUp);

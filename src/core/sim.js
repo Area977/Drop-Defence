@@ -1,6 +1,5 @@
-// Drop Defence v3.0 — Headless deterministic core simulation (M1.2 Refinement)
+// Drop Defence v3.0 — Headless deterministic core simulation (M1.3 Outdoor Storybook)
 import {
-  BONUS,
   CELL,
   ENEMIES,
   M1_WAVES,
@@ -30,6 +29,22 @@ export function createRng(seed = 123456) {
     let t = Math.imul(a ^ (a >>> 15), 1 | a);
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function getWaveTotalEnemies(wave) {
+  if (!wave || !Array.isArray(wave.groups)) return 0;
+  return wave.groups.reduce((sum, g) => sum + (g.count || 0), 0);
+}
+
+export function getWaveEnemyCounts(state) {
+  if (state.phase === 'prep') {
+    const total = getWaveTotalEnemies(state.waves[state.waveIndex]);
+    return { remaining: total, total };
+  }
+  return {
+    remaining: state.enemies.length + state.spawnQueue.length,
+    total: state.waveTotalEnemies,
   };
 }
 
@@ -65,9 +80,9 @@ export function createGameState({ preset = 'solo', mode = null, seed = 20261226 
   const effectiveMode = mode || (preset === 'coop' ? 'coop' : 'solo');
   const prepTimeLimit = effectiveMode === 'coop' ? PREP_TIMER_COOP_SEC : PREP_TIMER_SOLO_SEC;
 
-  const { cols, rows, coreOrigin, spawns, obstacles, bonuses, startingGold, startingHp } = cfg;
+  const { cols, rows, coreOrigin, spawns, obstacles, startingGold, startingHp } = cfg;
   const grid = new Uint8Array(cols * rows);
-  const bonusGrid = new Uint8Array(cols * rows);
+  const obstacleKindGrid = new Array(cols * rows).fill(null);
   const towerGrid = new Int32Array(cols * rows); // -1 = none, else tower.id
   towerGrid.fill(-1);
 
@@ -85,10 +100,9 @@ export function createGameState({ preset = 'solo', mode = null, seed = 20261226 
     grid[cellIndex(s.col, s.row, cols)] = CELL.SPAWN;
   }
   for (const o of obstacles) {
-    grid[cellIndex(o.col, o.row, cols)] = CELL.OBSTACLE;
-  }
-  for (const b of bonuses) {
-    bonusGrid[cellIndex(b.col, b.row, cols)] = b.type;
+    const idx = cellIndex(o.col, o.row, cols);
+    grid[idx] = CELL.OBSTACLE;
+    obstacleKindGrid[idx] = o.kind || 'rock';
   }
 
   const rng = createRng(seed);
@@ -103,7 +117,8 @@ export function createGameState({ preset = 'solo', mode = null, seed = 20261226 
     cols,
     rows,
     grid,
-    bonusGrid,
+    obstacles: obstacles.map((o) => ({ ...o })),
+    obstacleKindGrid,
     towerGrid,
     coreCells,
     spawns: spawns.map((s) => ({ ...s })),
@@ -114,6 +129,7 @@ export function createGameState({ preset = 'solo', mode = null, seed = 20261226 
     phase: 'prep', // 'prep' | 'combat' | 'victory' | 'defeat'
     waveIndex: 0, // 0-based index into M1_WAVES
     waves: M1_WAVES,
+    waveTotalEnemies: getWaveTotalEnemies(M1_WAVES[0]),
     gold: startingGold,
     coreHp: startingHp,
     maxCoreHp: startingHp,
@@ -139,7 +155,7 @@ export function createGameState({ preset = 'solo', mode = null, seed = 20261226 
     enemies: [],
     towers: [],
     projectiles: [],
-    events: [], // cleared by renderer each frame for VFX / SFX
+    events: [],
   };
 
   drawPrepHand(state, PREP_CARDS_PER_ROUND);
@@ -239,6 +255,7 @@ export function placeSelectedBlock(state, anchorCol, anchorRow) {
   }
 
   // Consume card without refilling (strictly 3 cards per prep round)
+  const placedShapeId = card.shapeId;
   state.hand.splice(state.selectedHandIndex, 1);
   state.blocksPlacedThisRound += 1;
   if (state.mode === 'coop') {
@@ -251,6 +268,7 @@ export function placeSelectedBlock(state, anchorCol, anchorRow) {
 
   state.events.push({
     type: 'block_placed',
+    shapeId: placedShapeId,
     cells: preview.cells,
     delta: preview.delta,
     color: preview.color,
@@ -259,6 +277,7 @@ export function placeSelectedBlock(state, anchorCol, anchorRow) {
 
   return {
     ok: true,
+    shapeId: placedShapeId,
     cells: preview.cells,
     delta: preview.delta,
     nextDist: preview.nextDist,
@@ -274,11 +293,9 @@ export function canPlaceTower(state, col, row, towerType = 'arrow') {
   }
   const idx = cellIndex(col, row, state.cols);
   const cellVal = state.grid[idx];
-  const bonus = state.bonusGrid[idx];
-  // Can mount on placed WALL tiles or elevated BONUS tiles (if empty/wall)
-  const validSurface = cellVal === CELL.WALL || (cellVal === CELL.EMPTY && bonus !== BONUS.NONE);
-  if (!validSurface) {
-    return { ok: false, reason: '箭塔必須架在石牆頂端或高台格' };
+  // No bonus pedestals — towers strictly mount on placed tetromino walls
+  if (cellVal !== CELL.WALL) {
+    return { ok: false, reason: '防禦塔必須建造在已放置的方塊石牆頂端' };
   }
   if (state.towerGrid[idx] !== -1) {
     return { ok: false, reason: '該格已有防禦塔' };
@@ -286,7 +303,7 @@ export function canPlaceTower(state, col, row, towerType = 'arrow') {
   if (state.gold < def.cost) {
     return { ok: false, reason: `金幣不足（需 ${def.cost}g）` };
   }
-  return { ok: true, reason: '', def, bonus };
+  return { ok: true, reason: '', def };
 }
 
 export function placeTower(state, col, row, towerType = 'arrow') {
@@ -296,10 +313,8 @@ export function placeTower(state, col, row, towerType = 'arrow') {
   const check = canPlaceTower(state, col, row, towerType);
   if (!check.ok) return check;
 
-  const { def, bonus } = check;
+  const { def } = check;
   const idx = cellIndex(col, row, state.cols);
-  const rangeMult = bonus === BONUS.RANGE ? 1.2 : 1.0;
-  const hasteMult = bonus === BONUS.HASTE ? 1.2 : 1.0;
 
   const tower = {
     id: state.nextEntityId++,
@@ -308,14 +323,14 @@ export function placeTower(state, col, row, towerType = 'arrow') {
     row,
     level: 1,
     damage: def.damage,
-    fireRate: def.fireRate * hasteMult,
-    range: def.range * rangeMult,
+    fireRate: def.fireRate,
+    range: def.range,
     projectileSpeed: def.projectileSpeed,
     targeting: def.defaultTargeting,
     cooldown: 0,
     angle: Math.PI, // facing North (-Z) toward spawns by default
     recoil: 0,
-    elevation: state.grid[idx] === CELL.WALL ? 0.88 : 0.16,
+    elevation: 0.88,
   };
 
   state.gold -= def.cost;
@@ -350,9 +365,15 @@ export function startNextWave(state) {
 
   state.prepTimeRemaining = 0;
   state.spawnQueue = queue;
+  state.waveTotalEnemies = queue.length;
   state.phase = 'combat';
-  state.events.push({ type: 'wave_started', wave: state.waveIndex + 1, discarded });
-  return { ok: true, discarded };
+  state.events.push({
+    type: 'wave_started',
+    wave: state.waveIndex + 1,
+    discarded,
+    totalEnemies: queue.length,
+  });
+  return { ok: true, discarded, totalEnemies: queue.length };
 }
 
 export function toggleSpeed(state) {
@@ -412,7 +433,7 @@ export function spawnEnemyAt(state, type, spawnIndex = null) {
 
 /**
  * Select a living target within range using the tower's targeting priority.
- * Default "first" picks the enemy with the SMALLEST remaining path distance to core.
+ * Default "first" picks the enemy with the SMALLEST remaining path distance to Castle.
  */
 export function selectTarget(tower, enemies) {
   const rangeSq = tower.range * tower.range;
@@ -600,6 +621,7 @@ export function stepSimulation(state, rawDt) {
     } else {
       state.phase = 'prep';
       drawPrepHand(state, PREP_CARDS_PER_ROUND);
+      state.waveTotalEnemies = getWaveTotalEnemies(state.waves[state.waveIndex]);
       state.prepTimeRemaining = state.prepTimeLimit;
       state.tool = 'block';
       state.events.push({
