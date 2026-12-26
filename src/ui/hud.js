@@ -1,4 +1,4 @@
-// Drop Defence v3.0 — Obsidian-and-brass responsive HUD (M1 Greybox)
+// Drop Defence v3.0 — Obsidian-and-brass responsive HUD (M1.2 Refinement)
 import { TETROMINOES, TOWERS, rotateOffsets } from '../core/constants.js';
 
 function makeMiniShapeSvg(shapeId, rotation) {
@@ -30,6 +30,8 @@ export class HudController {
     this.state = state;
     this.actions = actions;
     this.toastTimer = null;
+    this.lastTimerSec = null;
+    this.lastHandKey = '';
     this.renderShell();
   }
 
@@ -41,15 +43,25 @@ export class HudController {
           <div class="badge badge-gold" title="金幣">🪙 <span id="hud-gold"></span></div>
           <div class="badge" title="波次">⚔️ <span id="hud-wave"></span></div>
           <div class="badge badge-path" id="hud-path-badge" title="怪物總路徑長度">🧭 <span id="hud-path"></span></div>
+          <div class="badge badge-timer" id="hud-timer-badge" title="備戰剩餘時間">⏱ <span id="hud-timer"></span></div>
         </div>
         <div class="hud-group">
-          <button class="hud-btn" id="btn-cam-l" title="鏡頭左轉 90° (Q)">⟲ Q</button>
-          <button class="hud-btn" id="btn-cam-r" title="鏡頭右轉 90° (E)">E ⟳</button>
+          <button class="hud-btn view-toggle-btn" id="btn-view-mode" title="切換 2.5D / 北上俯瞰 (V)">🎥 2.5D</button>
+          <button class="hud-btn" id="btn-cam-l" title="鏡頭左轉 (Q)">⟲ Q</button>
+          <button class="hud-btn compass-btn" id="btn-compass" title="點擊回正北方">
+            <svg id="compass-arrow" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+              <polygon points="12,2 16,12 12,10 8,12" fill="#ff6b6b"/>
+              <polygon points="12,22 16,12 12,14 8,12" fill="#cbd5e1"/>
+            </svg>
+            <span>N</span>
+          </button>
+          <button class="hud-btn" id="btn-cam-r" title="鏡頭右轉 (E)">E ⟳</button>
           <button class="hud-btn" id="btn-speed" title="切換倍速">1×</button>
           <button class="hud-btn" id="btn-mute" title="靜音切換">🔊</button>
         </div>
       </header>
 
+      <div class="hud-hint">拖曳旋轉 360° · V 切換俯瞰 · R 轉方塊 · Space 開波</div>
       <div id="hud-toast" class="hud-toast" aria-live="polite"></div>
 
       <div id="hud-overlay" class="hud-overlay hidden">
@@ -63,7 +75,7 @@ export class HudController {
       <footer class="hud-bottom">
         <div class="dock-panel">
           <div class="tool-toggle">
-            <button class="tool-btn active" id="tool-block">🧱 石牆</button>
+            <button class="tool-btn active" id="tool-block">🧱 石牆 <small id="block-rem">3/3</small></button>
             <button class="tool-btn" id="tool-tower">🏹 箭塔 <small>${TOWERS.arrow.cost}g</small></button>
           </div>
           <div class="hand-bar" id="hand-bar"></div>
@@ -81,9 +93,17 @@ export class HudController {
     this.$wave = this.root.querySelector('#hud-wave');
     this.$path = this.root.querySelector('#hud-path');
     this.$pathBadge = this.root.querySelector('#hud-path-badge');
+    this.$timerBadge = this.root.querySelector('#hud-timer-badge');
+    this.$timer = this.root.querySelector('#hud-timer');
+    this.$viewBtn = this.root.querySelector('#btn-view-mode');
+    this.$camL = this.root.querySelector('#btn-cam-l');
+    this.$camR = this.root.querySelector('#btn-cam-r');
+    this.$compass = this.root.querySelector('#btn-compass');
+    this.$compassArrow = this.root.querySelector('#compass-arrow');
     this.$speed = this.root.querySelector('#btn-speed');
     this.$mute = this.root.querySelector('#btn-mute');
     this.$toolBlock = this.root.querySelector('#tool-block');
+    this.$blockRem = this.root.querySelector('#block-rem');
     this.$toolTower = this.root.querySelector('#tool-tower');
     this.$handBar = this.root.querySelector('#hand-bar');
     this.$btnRotate = this.root.querySelector('#btn-rotate');
@@ -94,8 +114,10 @@ export class HudController {
     this.$overlayTitle = this.root.querySelector('#overlay-title');
     this.$overlaySub = this.root.querySelector('#overlay-sub');
 
-    this.root.querySelector('#btn-cam-l').addEventListener('click', () => this.actions.rotateCamera(-1));
-    this.root.querySelector('#btn-cam-r').addEventListener('click', () => this.actions.rotateCamera(1));
+    this.$viewBtn.addEventListener('click', () => this.actions.toggleViewMode());
+    this.$camL.addEventListener('click', () => this.actions.nudgeCamera(-Math.PI / 4));
+    this.$camR.addEventListener('click', () => this.actions.nudgeCamera(Math.PI / 4));
+    this.$compass.addEventListener('click', () => this.actions.resetNorth());
     this.$speed.addEventListener('click', () => this.actions.toggleSpeed());
     this.$mute.addEventListener('click', () => this.actions.toggleMute());
     this.$toolBlock.addEventListener('click', () => this.actions.setTool('block'));
@@ -106,6 +128,45 @@ export class HudController {
     this.root.querySelector('#btn-restart').addEventListener('click', () => this.actions.restart());
 
     this.sync();
+  }
+
+  updateCameraUI(camState) {
+    if (!camState) return;
+    const isTop = camState.mode === 'topdown';
+    this.$viewBtn.textContent = isTop ? '🗺️ 俯瞰' : '🎥 2.5D';
+    this.$viewBtn.classList.toggle('active', isTop);
+    this.$camL.disabled = isTop;
+    this.$camR.disabled = isTop;
+    this.$compass.disabled = isTop;
+    const deg = -(camState.yaw * 180) / Math.PI;
+    this.$compassArrow.style.transform = `rotate(${deg.toFixed(1)}deg)`;
+  }
+
+  syncTimerOnly() {
+    const s = this.state;
+    if (s.phase === 'prep') {
+      const sec = Math.ceil(s.prepTimeRemaining);
+      if (sec !== this.lastTimerSec) {
+        this.lastTimerSec = sec;
+        this.$timer.textContent = `${sec}s`;
+        this.$timerBadge.classList.toggle('timer-warn', sec <= 30 && sec > 15);
+        this.$timerBadge.classList.toggle('timer-urgent', sec <= 15);
+        this.$timerBadge.classList.remove('timer-combat');
+      }
+    } else if (s.phase === 'combat') {
+      if (this.lastTimerSec !== -1) {
+        this.lastTimerSec = -1;
+        this.$timer.textContent = '戰鬥中';
+        this.$timerBadge.classList.remove('timer-warn', 'timer-urgent');
+        this.$timerBadge.classList.add('timer-combat');
+      }
+    } else {
+      if (this.lastTimerSec !== -2) {
+        this.lastTimerSec = -2;
+        this.$timer.textContent = s.phase === 'victory' ? '已通關' : '結束';
+        this.$timerBadge.classList.remove('timer-warn', 'timer-urgent', 'timer-combat');
+      }
+    }
   }
 
   sync(preview = null) {
@@ -129,34 +190,56 @@ export class HudController {
       this.$pathBadge.classList.remove('badge-boost', 'badge-warn');
     }
 
+    this.syncTimerOnly();
+
     this.$speed.textContent = `${s.speed}×`;
+    this.$blockRem.textContent = `${s.hand.length}/${s.blocksPerRound}`;
     this.$toolBlock.classList.toggle('active', s.tool === 'block');
+    this.$toolBlock.classList.toggle('depleted', s.phase !== 'prep' || s.hand.length === 0);
     this.$toolTower.classList.toggle('active', s.tool === 'tower');
-    this.$btnRotate.style.display = s.tool === 'block' ? '' : 'none';
-    this.$handBar.style.display = s.tool === 'block' ? 'flex' : 'none';
+    this.$btnRotate.style.display = s.tool === 'block' && s.phase === 'prep' && s.hand.length > 0 ? '' : 'none';
 
-    this.$handBar.innerHTML = s.hand
-      .map(
-        (card, idx) =>
-          `<button class="card-chip ${idx === s.selectedHandIndex ? 'selected' : ''}" data-idx="${idx}" title="選擇方塊 ${card.shapeId}">
-            ${makeMiniShapeSvg(card.shapeId, idx === s.selectedHandIndex ? s.rotation : 0)}
-            <span>${card.shapeId}</span>
-          </button>`
-      )
-      .join('');
-
-    this.$handBar.querySelectorAll('.card-chip').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.actions.selectCard(Number(btn.dataset.idx));
-      });
-    });
+    const handKey = `${s.phase}|${s.tool}|${s.selectedHandIndex}|${s.rotation}|${s.hand.map((c) => c.uid).join(',')}`;
+    if (handKey !== this.lastHandKey) {
+      this.lastHandKey = handKey;
+      if (s.tool !== 'block') {
+        this.$handBar.style.display = 'none';
+      } else {
+        this.$handBar.style.display = 'flex';
+        if (s.phase === 'combat') {
+          this.$handBar.innerHTML = `<div class="hand-status">戰鬥中 — 守完本波重抽 3 件</div>`;
+        } else if (s.hand.length === 0) {
+          this.$handBar.innerHTML = `<div class="hand-status done">本回合 3 件方塊已用完</div>`;
+        } else {
+          this.$handBar.innerHTML = s.hand
+            .map(
+              (card, idx) =>
+                `<button class="card-chip ${idx === s.selectedHandIndex ? 'selected' : ''}" data-idx="${idx}" title="選擇方塊 ${card.shapeId}">
+                  ${makeMiniShapeSvg(card.shapeId, idx === s.selectedHandIndex ? s.rotation : 0)}
+                  <span>${card.shapeId}</span>
+                </button>`
+            )
+            .join('');
+          this.$handBar.querySelectorAll('.card-chip').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              this.actions.selectCard(Number(btn.dataset.idx));
+            });
+          });
+        }
+      }
+    }
 
     if (s.phase === 'prep') {
       this.$btnWave.disabled = false;
-      this.$btnWave.textContent = `開波 ${shownWave} (Space)`;
+      const discardTag = s.hand.length > 0 ? ` · 棄餘${s.hand.length}` : '';
+      this.$btnWave.textContent = `開波 ${shownWave}${discardTag}`;
+      this.$btnWave.title = s.hand.length > 0
+        ? `直接開始第 ${shownWave} 波（未使用的 ${s.hand.length} 件方塊會銷毀）`
+        : `開始第 ${shownWave} 波 (Space)`;
     } else if (s.phase === 'combat') {
       this.$btnWave.disabled = true;
       this.$btnWave.textContent = `戰鬥中 (${s.enemies.length + s.spawnQueue.length})`;
+      this.$btnWave.title = '';
     } else {
       this.$btnWave.disabled = true;
       this.$btnWave.textContent = s.phase === 'victory' ? '已通關' : '核心陷落';
@@ -186,6 +269,6 @@ export class HudController {
     clearTimeout(this.toastTimer);
     this.toastTimer = setTimeout(() => {
       this.$toast.classList.remove('show');
-    }, 1800);
+    }, 2000);
   }
 }

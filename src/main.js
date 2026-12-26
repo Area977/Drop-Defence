@@ -1,4 +1,4 @@
-// Drop Defence v3.0 — M1 Greybox entry point
+// Drop Defence v3.0 — M1.2 Refinement entry point
 import * as THREE from 'three';
 import {
   createGameState,
@@ -22,13 +22,18 @@ let state;
 let diorama;
 let hud;
 let timer;
+const heldKeys = new Set();
 
 function handleActionAt(col, row) {
   if (state.tool === 'block') {
     const res = placeSelectedBlock(state, col, row);
     if (res.ok) {
       sfx.blockPlace();
-      if (res.delta > 0) hud.showToast(`路徑延長 +${res.delta} 格！`, 'good');
+      if (res.delta > 0) {
+        hud.showToast(`路徑延長 +${res.delta} 格！（餘 ${res.remaining} 件）`, 'good');
+      } else if (res.remaining === 0) {
+        hud.showToast('本回合 3 件方塊已用完，可架塔或開波', 'info');
+      }
       diorama.clearSelection();
       hud.showConfirmButton(false);
     } else {
@@ -50,12 +55,9 @@ function handleActionAt(col, row) {
 }
 
 function boot(seed = Date.now() & 0xfffffff) {
-  if (diorama) {
-    diorama.dispose();
-  }
-  if (timer) {
-    timer.dispose();
-  }
+  if (diorama) diorama.dispose();
+  if (timer) timer.dispose();
+  heldKeys.clear();
 
   state = createGameState({ preset: 'solo', seed });
 
@@ -63,8 +65,19 @@ function boot(seed = Date.now() & 0xfffffff) {
   const hudRoot = document.getElementById('hud-root');
 
   const actions = {
-    rotateCamera: (dir) => {
-      diorama.rotateCamera(dir);
+    toggleViewMode: () => {
+      diorama.toggleCameraMode();
+      sfx.rotate();
+      hud.updateCameraUI(diorama.getCameraState());
+    },
+    nudgeCamera: (deltaRad) => {
+      if (diorama.cameraMode === 'topdown') return;
+      diorama.rotateYaw(deltaRad);
+      sfx.rotate();
+    },
+    resetNorth: () => {
+      if (diorama.cameraMode === 'topdown') return;
+      diorama.resetNorth();
       sfx.rotate();
     },
     rotateBlock: () => {
@@ -102,7 +115,9 @@ function boot(seed = Date.now() & 0xfffffff) {
       const res = startNextWave(state);
       if (res.ok) {
         sfx.waveStart();
-        hud.showToast(`第 ${state.waveIndex + 1} 波來襲！`, 'info');
+        diorama.syncPreview();
+        const discardNote = res.discarded > 0 ? `（已銷毀 ${res.discarded} 件未用方塊）` : '';
+        hud.showToast(`第 ${state.waveIndex + 1} 波來襲！${discardNote}`, 'info');
       }
       hud.sync(diorama.currentPreview);
     },
@@ -117,12 +132,13 @@ function boot(seed = Date.now() & 0xfffffff) {
     onCellClick: (col, row) => handleActionAt(col, row),
     onTouchSelect: () => hud.showConfirmButton(true),
     onPreviewChange: (preview) => hud.sync(preview),
+    onCameraChange: (camState) => hud.updateCameraUI(camState),
+    onCameraTick: (camState) => hud.updateCameraUI(camState),
   });
+  hud.updateCameraUI(diorama.getCameraState());
 
-  // Expose live app reference for debugging & smoke checks
-  window.ddApp = { state, diorama, actions };
+  window.ddApp = { state, diorama, actions, hud };
 
-  // r183+ THREE.Timer (call update() with no arg when connected to document)
   timer = new THREE.Timer();
   timer.connect(document);
 
@@ -130,6 +146,13 @@ function boot(seed = Date.now() & 0xfffffff) {
   diorama.renderer.setAnimationLoop(() => {
     timer.update();
     const dt = Math.min(Math.max(timer.getDelta(), 0), 0.1);
+
+    // Smooth continuous Q/E horizontal rotation in 2.5D mode
+    if (diorama.cameraMode === '2.5d') {
+      const rotSpeed = 1.65;
+      if (heldKeys.has('q')) diorama.rotateYaw(-rotSpeed * dt);
+      if (heldKeys.has('e')) diorama.rotateYaw(rotSpeed * dt);
+    }
 
     stepSimulation(state, dt);
     const events = drainEvents(state);
@@ -139,12 +162,20 @@ function boot(seed = Date.now() & 0xfffffff) {
         if (ev.type === 'tower_shot') sfx.shot();
         else if (ev.type === 'enemy_killed') sfx.kill();
         else if (ev.type === 'core_hit') sfx.coreHit();
-        else if (ev.type === 'wave_cleared') {
+        else if (ev.type === 'prep_timeout') {
+          sfx.waveStart();
+          hud.showToast('備戰時間到！自動開波', 'warn');
+        } else if (ev.type === 'wave_cleared') {
           sfx.waveClear();
           hud.showToast(`第 ${ev.wave} 波守住！+${ev.bonus}g`, 'good');
+        } else if (ev.type === 'prep_started') {
+          hud.showToast(`重新抽取 ${ev.cards} 件方塊（限時 ${Math.round(ev.timer)} 秒）`, 'info');
+          diorama.syncPreview();
         }
       }
       hud.sync(diorama.currentPreview);
+    } else if (state.phase === 'prep') {
+      hud.syncTimerOnly();
     }
 
     hudAccum += dt;
@@ -160,17 +191,17 @@ function boot(seed = Date.now() & 0xfffffff) {
 window.addEventListener('keydown', (e) => {
   if (!state || !diorama) return;
   const k = e.key.toLowerCase();
+  heldKeys.add(k);
+
   if (k === 'r') {
     rotateSelection(state, 1);
     sfx.rotate();
     diorama.syncPreview();
     hud.sync(diorama.currentPreview);
-  } else if (k === 'q') {
-    diorama.rotateCamera(-1);
+  } else if (k === 'v') {
+    diorama.toggleCameraMode();
     sfx.rotate();
-  } else if (k === 'e') {
-    diorama.rotateCamera(1);
-    sfx.rotate();
+    hud.updateCameraUI(diorama.getCameraState());
   } else if (k === '1' || k === '2' || k === '3') {
     selectHandCard(state, Number(k) - 1);
     diorama.syncPreview();
@@ -182,10 +213,20 @@ window.addEventListener('keydown', (e) => {
   } else if (e.code === 'Space') {
     e.preventDefault();
     const res = startNextWave(state);
-    if (res.ok) sfx.waveStart();
+    if (res.ok) {
+      sfx.waveStart();
+      diorama.syncPreview();
+      const discardNote = res.discarded > 0 ? `（已銷毀 ${res.discarded} 件未用方塊）` : '';
+      hud.showToast(`第 ${state.waveIndex + 1} 波來襲！${discardNote}`, 'info');
+    }
     hud.sync(diorama.currentPreview);
   }
 });
+
+window.addEventListener('keyup', (e) => {
+  heldKeys.delete(e.key.toLowerCase());
+});
+window.addEventListener('blur', () => heldKeys.clear());
 
 try {
   boot();

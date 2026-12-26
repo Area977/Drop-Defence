@@ -1,6 +1,10 @@
-// Drop Defence v3.0 — Shared core constants & baseline data (M1 Greybox)
+// Drop Defence v3.0 — Shared core constants & baseline data (M1.2 Refinement)
 
-export const GAME_VERSION = '3.0.0-m1';
+export const GAME_VERSION = '3.0.0-m1.2';
+
+export const PREP_CARDS_PER_ROUND = 3;
+export const PREP_TIMER_SOLO_SEC = 100;
+export const PREP_TIMER_COOP_SEC = 60;
 
 export const CELL = Object.freeze({
   EMPTY: 0,
@@ -16,48 +20,51 @@ export const BONUS = Object.freeze({
   HASTE: 2, // +20% tower fire rate
 });
 
+// Monster spawns sit on the North edge (row 0, -Z); Ember Core sits on the South (+Z).
 export const MAP_PRESETS = Object.freeze({
   solo: Object.freeze({
-    cols: 16,
-    rows: 12,
-    coreOrigin: Object.freeze({ col: 12, row: 5 }), // 2x2: cols 12-13, rows 5-6
+    cols: 14,
+    rows: 14,
+    coreOrigin: Object.freeze({ col: 6, row: 11 }), // 2x2: cols 6-7, rows 11-12
     spawns: Object.freeze([
-      Object.freeze({ id: 'spawn-north', col: 0, row: 2 }),
-      Object.freeze({ id: 'spawn-south', col: 0, row: 9 }),
+      Object.freeze({ id: 'spawn-nw', col: 2, row: 0 }),
+      Object.freeze({ id: 'spawn-ne', col: 11, row: 0 }),
     ]),
     obstacles: Object.freeze([
-      { col: 5, row: 5 }, { col: 5, row: 6 },
-      { col: 8, row: 1 }, { col: 8, row: 10 },
+      { col: 6, row: 5 }, { col: 7, row: 5 },
+      { col: 1, row: 7 }, { col: 12, row: 7 },
     ]),
     bonuses: Object.freeze([
-      { col: 4, row: 2, type: BONUS.RANGE },
-      { col: 4, row: 9, type: BONUS.RANGE },
-      { col: 9, row: 4, type: BONUS.HASTE },
-      { col: 9, row: 7, type: BONUS.HASTE },
+      { col: 3, row: 3, type: BONUS.RANGE },
+      { col: 10, row: 3, type: BONUS.RANGE },
+      { col: 4, row: 8, type: BONUS.HASTE },
+      { col: 9, row: 8, type: BONUS.HASTE },
     ]),
     startingGold: 160,
     startingHp: 20,
+    prepTimeLimit: PREP_TIMER_SOLO_SEC,
   }),
   coop: Object.freeze({
-    cols: 20,
-    rows: 14,
-    coreOrigin: Object.freeze({ col: 16, row: 6 }), // 2x2: cols 16-17, rows 6-7
+    cols: 16,
+    rows: 18,
+    coreOrigin: Object.freeze({ col: 7, row: 15 }), // 2x2: cols 7-8, rows 15-16
     spawns: Object.freeze([
-      Object.freeze({ id: 'spawn-nw', col: 0, row: 2 }),
-      Object.freeze({ id: 'spawn-sw', col: 0, row: 11 }),
+      Object.freeze({ id: 'spawn-nw', col: 2, row: 0 }),
+      Object.freeze({ id: 'spawn-ne', col: 13, row: 0 }),
     ]),
     obstacles: Object.freeze([
-      { col: 6, row: 6 }, { col: 6, row: 7 },
-      { col: 10, row: 2 }, { col: 10, row: 11 },
+      { col: 7, row: 6 }, { col: 8, row: 6 },
+      { col: 2, row: 10 }, { col: 13, row: 10 },
     ]),
     bonuses: Object.freeze([
-      { col: 5, row: 3, type: BONUS.RANGE },
-      { col: 5, row: 10, type: BONUS.RANGE },
-      { col: 12, row: 5, type: BONUS.HASTE },
-      { col: 12, row: 8, type: BONUS.HASTE },
+      { col: 4, row: 4, type: BONUS.RANGE },
+      { col: 11, row: 4, type: BONUS.RANGE },
+      { col: 5, row: 11, type: BONUS.HASTE },
+      { col: 10, row: 11, type: BONUS.HASTE },
     ]),
     startingGold: 110,
     startingHp: 25,
+    prepTimeLimit: PREP_TIMER_COOP_SEC,
   }),
 });
 

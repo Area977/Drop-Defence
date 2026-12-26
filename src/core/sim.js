@@ -1,10 +1,13 @@
-// Drop Defence v3.0 — Headless deterministic core simulation (M1 Greybox)
+// Drop Defence v3.0 — Headless deterministic core simulation (M1.2 Refinement)
 import {
   BONUS,
   CELL,
   ENEMIES,
   M1_WAVES,
   MAP_PRESETS,
+  PREP_CARDS_PER_ROUND,
+  PREP_TIMER_COOP_SEC,
+  PREP_TIMER_SOLO_SEC,
   TETROMINOES,
   TETROMINO_KEYS,
   TOWERS,
@@ -35,8 +38,33 @@ function drawCardId(rng) {
   return TETROMINO_KEYS[Math.min(idx, TETROMINO_KEYS.length - 1)];
 }
 
-export function createGameState({ preset = 'solo', seed = 20261226 } = {}) {
+export function drawPrepHand(state, count = PREP_CARDS_PER_ROUND) {
+  const cards = [];
+  for (let i = 0; i < count; i++) {
+    cards.push({
+      uid: state.nextCardUid++,
+      shapeId: drawCardId(state.rng),
+    });
+  }
+  // Avoid drawing 3 identical shapes in one round while staying deterministic
+  if (cards.length >= 3 && cards.every((c) => c.shapeId === cards[0].shapeId)) {
+    const alt = drawCardId(state.rng);
+    cards[cards.length - 1].shapeId =
+      alt === cards[0].shapeId
+        ? TETROMINO_KEYS[(TETROMINO_KEYS.indexOf(alt) + 1) % TETROMINO_KEYS.length]
+        : alt;
+  }
+  state.hand = cards;
+  state.selectedHandIndex = 0;
+  state.blocksPlacedThisRound = 0;
+  return cards;
+}
+
+export function createGameState({ preset = 'solo', mode = null, seed = 20261226 } = {}) {
   const cfg = MAP_PRESETS[preset] || MAP_PRESETS.solo;
+  const effectiveMode = mode || (preset === 'coop' ? 'coop' : 'solo');
+  const prepTimeLimit = effectiveMode === 'coop' ? PREP_TIMER_COOP_SEC : PREP_TIMER_SOLO_SEC;
+
   const { cols, rows, coreOrigin, spawns, obstacles, bonuses, startingGold, startingHp } = cfg;
   const grid = new Uint8Array(cols * rows);
   const bonusGrid = new Uint8Array(cols * rows);
@@ -67,15 +95,9 @@ export function createGameState({ preset = 'solo', seed = 20261226 } = {}) {
   const distanceField = computeDistanceField(grid, cols, rows, coreCells);
   const spawnPaths = computeSpawnPaths(spawns, distanceField, cols, rows);
 
-  // Starter hand of 3 tetromino cards (guarantees easy variety)
-  const hand = [
-    { uid: 1, shapeId: 'L' },
-    { uid: 2, shapeId: 'T' },
-    { uid: 3, shapeId: 'I' },
-  ];
-
-  return {
+  const state = {
     preset,
+    mode: effectiveMode,
     seed,
     rng,
     cols,
@@ -98,8 +120,14 @@ export function createGameState({ preset = 'solo', seed = 20261226 } = {}) {
     speed: 1,
     elapsed: 0,
 
-    hand,
-    nextCardUid: 4,
+    prepTimeLimit,
+    prepTimeRemaining: prepTimeLimit,
+    blocksPerRound: PREP_CARDS_PER_ROUND,
+    blocksPlacedThisRound: 0,
+    coopBlockTurnIndex: 0,
+
+    hand: [],
+    nextCardUid: 1,
     selectedHandIndex: 0,
     rotation: 0, // 0..3
     tool: 'block', // 'block' | 'tower'
@@ -113,6 +141,9 @@ export function createGameState({ preset = 'solo', seed = 20261226 } = {}) {
     projectiles: [],
     events: [], // cleared by renderer each frame for VFX / SFX
   };
+
+  drawPrepHand(state, PREP_CARDS_PER_ROUND);
+  return state;
 }
 
 export function getSelectedCard(state) {
@@ -127,9 +158,28 @@ export function getShapeWorldCells(shapeId, rotation, anchorCol, anchorRow) {
 }
 
 export function previewSelectedBlock(state, anchorCol, anchorRow) {
+  if (state.phase !== 'prep') {
+    return {
+      ok: false,
+      reason: '戰鬥中無法投放方塊，守完本波後重抽 3 件',
+      cells: [],
+      prevDist: state.totalPathLength,
+      nextDist: state.totalPathLength,
+      delta: 0,
+      paths: null,
+    };
+  }
   const card = getSelectedCard(state);
   if (!card) {
-    return { ok: false, reason: '手牌為空', cells: [], prevDist: state.totalPathLength, nextDist: state.totalPathLength, delta: 0, paths: null };
+    return {
+      ok: false,
+      reason: '本回合 3 件方塊已用完',
+      cells: [],
+      prevDist: state.totalPathLength,
+      nextDist: state.totalPathLength,
+      delta: 0,
+      paths: null,
+    };
   }
   const cells = getShapeWorldCells(card.shapeId, state.rotation, anchorCol, anchorRow);
   const check = validateBlockPlacement(state, cells);
@@ -155,8 +205,15 @@ export function placeSelectedBlock(state, anchorCol, anchorRow) {
   if (state.phase === 'victory' || state.phase === 'defeat') {
     return { ok: false, reason: '遊戲已結束' };
   }
+  if (state.phase !== 'prep') {
+    return { ok: false, reason: '戰鬥中無法投放方塊，守完本波後重抽 3 件' };
+  }
+  if (state.hand.length === 0) {
+    return { ok: false, reason: '本回合 3 件方塊已用完' };
+  }
+
   const card = getSelectedCard(state);
-  if (!card) return { ok: false, reason: '沒有可放置的方塊' };
+  if (!card) return { ok: false, reason: '本回合 3 件方塊已用完' };
 
   const preview = previewSelectedBlock(state, anchorCol, anchorRow);
   if (!preview.ok) return preview;
@@ -176,25 +233,37 @@ export function placeSelectedBlock(state, anchorCol, anchorRow) {
     const er = Math.max(0, Math.min(state.rows - 1, Math.round(e.z)));
     const newPath = tracePath(state.distanceField, state.cols, state.rows, ec, er);
     if (newPath && newPath.length >= 1) {
-      e.waypoints = newPath.slice(1); // skip current cell center
+      e.waypoints = newPath.slice(1);
       e.remainingPathDist = computeRemainingPathDist(e);
     }
   }
 
-  // Replenish played card immediately in M1 so players can freely sculpt mazes
-  state.hand[state.selectedHandIndex] = {
-    uid: state.nextCardUid++,
-    shapeId: drawCardId(state.rng),
-  };
+  // Consume card without refilling (strictly 3 cards per prep round)
+  state.hand.splice(state.selectedHandIndex, 1);
+  state.blocksPlacedThisRound += 1;
+  if (state.mode === 'coop') {
+    state.coopBlockTurnIndex = 1 - state.coopBlockTurnIndex;
+  }
+  state.selectedHandIndex = Math.min(state.selectedHandIndex, Math.max(0, state.hand.length - 1));
+  if (state.hand.length === 0) {
+    state.tool = 'tower';
+  }
 
   state.events.push({
     type: 'block_placed',
     cells: preview.cells,
     delta: preview.delta,
     color: preview.color,
+    remaining: state.hand.length,
   });
 
-  return { ok: true, cells: preview.cells, delta: preview.delta, nextDist: preview.nextDist };
+  return {
+    ok: true,
+    cells: preview.cells,
+    delta: preview.delta,
+    nextDist: preview.nextDist,
+    remaining: state.hand.length,
+  };
 }
 
 export function canPlaceTower(state, col, row, towerType = 'arrow') {
@@ -244,9 +313,9 @@ export function placeTower(state, col, row, towerType = 'arrow') {
     projectileSpeed: def.projectileSpeed,
     targeting: def.defaultTargeting,
     cooldown: 0,
-    angle: Math.PI, // facing -X toward spawns by default
+    angle: Math.PI, // facing North (-Z) toward spawns by default
     recoil: 0,
-    elevation: state.grid[idx] === CELL.WALL ? 0.88 : 0.25,
+    elevation: state.grid[idx] === CELL.WALL ? 0.88 : 0.16,
   };
 
   state.gold -= def.cost;
@@ -260,6 +329,14 @@ export function startNextWave(state) {
   if (state.phase !== 'prep') return { ok: false, reason: '波次進行中' };
   if (state.waveIndex >= state.waves.length) return { ok: false, reason: '已完成所有波次' };
 
+  // Destroy any unused block cards from this prep round
+  const discarded = state.hand.length;
+  state.hand = [];
+  state.selectedHandIndex = 0;
+  if (discarded > 0) {
+    state.events.push({ type: 'cards_discarded', count: discarded, wave: state.waveIndex + 1 });
+  }
+
   const wave = state.waves[state.waveIndex];
   const queue = [];
   let t = 0.2;
@@ -271,10 +348,11 @@ export function startNextWave(state) {
     t += 0.6;
   }
 
+  state.prepTimeRemaining = 0;
   state.spawnQueue = queue;
   state.phase = 'combat';
-  state.events.push({ type: 'wave_started', wave: state.waveIndex + 1 });
-  return { ok: true };
+  state.events.push({ type: 'wave_started', wave: state.waveIndex + 1, discarded });
+  return { ok: true, discarded };
 }
 
 export function toggleSpeed(state) {
@@ -300,6 +378,10 @@ export function spawnEnemyAt(state, type, spawnIndex = null) {
   const idx = spawnIndex !== null ? spawnIndex : (state.spawnRoundRobin++ % state.spawns.length);
   const spawn = state.spawns[idx];
   const path = tracePath(state.distanceField, state.cols, state.rows, spawn.col, spawn.row);
+  const waypoints = path ? path.slice(1) : [];
+  const heading = waypoints.length > 0
+    ? Math.atan2(waypoints[0].col - spawn.col, waypoints[0].row - spawn.row)
+    : 0;
   const hpMult = 1 + state.waveIndex * 0.14;
 
   const enemy = {
@@ -307,6 +389,7 @@ export function spawnEnemyAt(state, type, spawnIndex = null) {
     type: def.id,
     x: spawn.col,
     z: spawn.row,
+    heading,
     hp: Math.round(def.hp * hpMult),
     maxHp: Math.round(def.hp * hpMult),
     speed: def.speed,
@@ -315,7 +398,7 @@ export function spawnEnemyAt(state, type, spawnIndex = null) {
     coreDamage: def.coreDamage,
     color: def.color,
     scale: def.scale,
-    waypoints: path ? path.slice(1) : [],
+    waypoints,
     remainingPathDist: 0,
     travelled: 0,
     hitFlash: 0,
@@ -349,7 +432,6 @@ export function selectTarget(tower, enemies) {
     } else if (tower.targeting === 'strongest') {
       score = -e.hp;
     } else {
-      // 'first' (most progress = least remaining distance to core)
       score = e.remainingPathDist;
     }
 
@@ -362,12 +444,27 @@ export function selectTarget(tower, enemies) {
 }
 
 /**
- * Advance simulation by rawDt seconds (scaled by state.speed).
- * Enemy movement carries leftover distance across corners so high-speed units never stall.
+ * Advance simulation by rawDt seconds.
+ * Prep countdown ticks in REAL TIME (not scaled by state.speed).
+ * Combat movement/attacks scale by state.speed with corner carry-over.
  */
 export function stepSimulation(state, rawDt) {
   if (state.phase === 'victory' || state.phase === 'defeat') return;
   const clamped = Math.min(Math.max(rawDt, 0), 0.1);
+
+  if (state.phase === 'prep') {
+    state.elapsed += clamped;
+    for (const t of state.towers) {
+      if (t.recoil > 0) t.recoil = Math.max(0, t.recoil - clamped * 5);
+    }
+    state.prepTimeRemaining = Math.max(0, state.prepTimeRemaining - clamped);
+    if (state.prepTimeRemaining <= 0) {
+      state.events.push({ type: 'prep_timeout', wave: state.waveIndex + 1 });
+      startNextWave(state);
+    }
+    return;
+  }
+
   const dt = clamped * state.speed;
   state.elapsed += dt;
 
@@ -382,7 +479,7 @@ export function stepSimulation(state, rawDt) {
     }
   }
 
-  // 2. Move enemies with corner carry-over
+  // 2. Move enemies with corner carry-over and heading tracking
   for (const e of state.enemies) {
     if (e.dead || e.reachedCore) continue;
     if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
@@ -393,6 +490,10 @@ export function stepSimulation(state, rawDt) {
       const dx = target.col - e.x;
       const dz = target.row - e.z;
       const dist = Math.hypot(dx, dz);
+
+      if (dist > 1e-5) {
+        e.heading = Math.atan2(dx, dz);
+      }
 
       if (dist <= budget) {
         e.x = target.col;
@@ -437,7 +538,7 @@ export function stepSimulation(state, rawDt) {
         state.projectiles.push({
           id: state.nextEntityId++,
           x: t.col,
-          y: t.elevation + 0.65,
+          y: t.elevation + 0.72,
           z: t.row,
           targetId: target.id,
           lastX: target.x,
@@ -498,6 +599,15 @@ export function stepSimulation(state, rawDt) {
       state.events.push({ type: 'victory' });
     } else {
       state.phase = 'prep';
+      drawPrepHand(state, PREP_CARDS_PER_ROUND);
+      state.prepTimeRemaining = state.prepTimeLimit;
+      state.tool = 'block';
+      state.events.push({
+        type: 'prep_started',
+        wave: state.waveIndex + 1,
+        cards: state.hand.length,
+        timer: state.prepTimeRemaining,
+      });
     }
   }
 }
