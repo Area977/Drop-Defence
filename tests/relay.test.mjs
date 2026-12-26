@@ -109,11 +109,18 @@ async function testIndexScriptSyntax() {
   const indexPath = path.resolve(import.meta.dirname, "..", "index.html");
   const html = fs.readFileSync(indexPath, "utf8");
   assert.ok(!html.includes("peerjs"), "PeerJS reference must be removed from index.html");
-  const matches = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)];
-  const inlineScripts = matches.map((m) => m[1]).filter((s) => s.trim().length > 0);
+  const matches = [...html.matchAll(/<script(\s[^>]*)?>([\s\S]*?)<\/script>/gi)];
+  const inlineScripts = matches.filter((m) => m[2].trim().length > 0);
   assert.ok(inlineScripts.length >= 1, "index.html should contain inline game script");
   for (let i = 0; i < inlineScripts.length; i++) {
-    new vm.Script(inlineScripts[i], { filename: `index.html#script-${i}` });
+    const attrs = inlineScripts[i][1] || "";
+    const body = inlineScripts[i][2];
+    if (/type\s*=\s*["']importmap["']/i.test(attrs)) {
+      const parsed = JSON.parse(body);
+      assert.ok(parsed && typeof parsed.imports === "object", "importmap must define imports");
+    } else {
+      new vm.Script(body, { filename: `index.html#script-${i}` });
+    }
   }
   console.log("PASS: index.html inline script syntax & PeerJS removal");
 }

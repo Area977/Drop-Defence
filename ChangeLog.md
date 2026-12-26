@@ -1,5 +1,8 @@
 # ChangeLog — Drop Defence
 
+- **Drop Defence v3.0 M0 & M1: 2.5D Maze-Building Greybox (`feat/v3-m0-m1-greybox`)** — *Date: 2026-12-26 | Time: 13:34:00 +08:00*
+  Archived legacy side-view v2.7 to branch `legacy/v2.7` and tag `v2.7-legacy`, added approved `docs/GDD.md`, and scaffolded the decoupled ES module v3.0 architecture (`src/core/constants.js`, `src/core/pathfinding.js`, `src/core/sim.js`, `src/render/diorama.js`, `src/ui/hud.js`, `src/audio/sfx.js`, `src/main.js`, `index.html` with Three.js `0.187.0` import map and inline SVG favicon). Implemented 16×12 solo maze grid, 7 rotatable tetromino wall blocks, BFS flow-field with strict anti-blocking validation (spawns & active enemies), live emerald path-length preview, arrow towers mountable on walls and bonus pedestals (`+20%` range/haste), corner carry-over enemy movement, 5 sample waves, obsidian-and-brass RWD HUD with mobile tap-to-preview + Confirm button, and `tests/core.test.mjs`. Verified zero-error Playwright WebGL desktop/mobile screenshots and context-loss recovery after fixing floor tile/brass frame z-fighting. — *by Antigravity*
+
 - **Cloud Dev Environment Setup (`chore/env-setup`)** — *Date: 2026-12-26 | Time: 12:21:31 +08:00*
   Added repo-scoped `.agents/environment.json` (idempotent Wrangler CLI installation with `esbuild`/`workerd` scripts, syntax checks for `relay/worker.js` and `scripts/*.js`, plus auto-started local static game server on `:8080` and local Wrangler Durable Object relay on `:8787`), added `.agents/skills/drop-defence-dev/SKILL.md` documenting local preview and relay test workflows, and added `.gitignore` for `.wrangler/` and `node_modules/`. — *by Antigravity*
 

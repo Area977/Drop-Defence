@@ -1,0 +1,510 @@
+// Drop Defence v3.0 — Headless deterministic core simulation (M1 Greybox)
+import {
+  BONUS,
+  CELL,
+  ENEMIES,
+  M1_WAVES,
+  MAP_PRESETS,
+  TETROMINOES,
+  TETROMINO_KEYS,
+  TOWERS,
+  rotateOffsets,
+} from './constants.js';
+import {
+  cellIndex,
+  computeDistanceField,
+  computeSpawnPaths,
+  sumSpawnDistances,
+  tracePath,
+  validateBlockPlacement,
+} from './pathfinding.js';
+
+export function createRng(seed = 123456) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function drawCardId(rng) {
+  const idx = Math.floor(rng() * TETROMINO_KEYS.length);
+  return TETROMINO_KEYS[Math.min(idx, TETROMINO_KEYS.length - 1)];
+}
+
+export function createGameState({ preset = 'solo', seed = 20261226 } = {}) {
+  const cfg = MAP_PRESETS[preset] || MAP_PRESETS.solo;
+  const { cols, rows, coreOrigin, spawns, obstacles, bonuses, startingGold, startingHp } = cfg;
+  const grid = new Uint8Array(cols * rows);
+  const bonusGrid = new Uint8Array(cols * rows);
+  const towerGrid = new Int32Array(cols * rows); // -1 = none, else tower.id
+  towerGrid.fill(-1);
+
+  const coreCells = [
+    { col: coreOrigin.col, row: coreOrigin.row },
+    { col: coreOrigin.col + 1, row: coreOrigin.row },
+    { col: coreOrigin.col, row: coreOrigin.row + 1 },
+    { col: coreOrigin.col + 1, row: coreOrigin.row + 1 },
+  ];
+
+  for (const c of coreCells) {
+    grid[cellIndex(c.col, c.row, cols)] = CELL.CORE;
+  }
+  for (const s of spawns) {
+    grid[cellIndex(s.col, s.row, cols)] = CELL.SPAWN;
+  }
+  for (const o of obstacles) {
+    grid[cellIndex(o.col, o.row, cols)] = CELL.OBSTACLE;
+  }
+  for (const b of bonuses) {
+    bonusGrid[cellIndex(b.col, b.row, cols)] = b.type;
+  }
+
+  const rng = createRng(seed);
+  const distanceField = computeDistanceField(grid, cols, rows, coreCells);
+  const spawnPaths = computeSpawnPaths(spawns, distanceField, cols, rows);
+
+  // Starter hand of 3 tetromino cards (guarantees easy variety)
+  const hand = [
+    { uid: 1, shapeId: 'L' },
+    { uid: 2, shapeId: 'T' },
+    { uid: 3, shapeId: 'I' },
+  ];
+
+  return {
+    preset,
+    seed,
+    rng,
+    cols,
+    rows,
+    grid,
+    bonusGrid,
+    towerGrid,
+    coreCells,
+    spawns: spawns.map((s) => ({ ...s })),
+    distanceField,
+    spawnPaths,
+    totalPathLength: sumSpawnDistances(spawns, distanceField, cols),
+
+    phase: 'prep', // 'prep' | 'combat' | 'victory' | 'defeat'
+    waveIndex: 0, // 0-based index into M1_WAVES
+    waves: M1_WAVES,
+    gold: startingGold,
+    coreHp: startingHp,
+    maxCoreHp: startingHp,
+    speed: 1,
+    elapsed: 0,
+
+    hand,
+    nextCardUid: 4,
+    selectedHandIndex: 0,
+    rotation: 0, // 0..3
+    tool: 'block', // 'block' | 'tower'
+    selectedTowerType: 'arrow',
+
+    spawnQueue: [],
+    spawnRoundRobin: 0,
+    nextEntityId: 1,
+    enemies: [],
+    towers: [],
+    projectiles: [],
+    events: [], // cleared by renderer each frame for VFX / SFX
+  };
+}
+
+export function getSelectedCard(state) {
+  return state.hand[state.selectedHandIndex] || state.hand[0] || null;
+}
+
+export function getShapeWorldCells(shapeId, rotation, anchorCol, anchorRow) {
+  const def = TETROMINOES[shapeId];
+  if (!def) return [];
+  const offsets = rotateOffsets(def.cells, rotation);
+  return offsets.map(([dx, dy]) => ({ col: anchorCol + dx, row: anchorRow + dy }));
+}
+
+export function previewSelectedBlock(state, anchorCol, anchorRow) {
+  const card = getSelectedCard(state);
+  if (!card) {
+    return { ok: false, reason: '手牌為空', cells: [], prevDist: state.totalPathLength, nextDist: state.totalPathLength, delta: 0, paths: null };
+  }
+  const cells = getShapeWorldCells(card.shapeId, state.rotation, anchorCol, anchorRow);
+  const check = validateBlockPlacement(state, cells);
+  return { ...check, cells, shapeId: card.shapeId, color: TETROMINOES[card.shapeId].color };
+}
+
+export function rotateSelection(state, delta = 1) {
+  state.rotation = (((state.rotation + delta) % 4) + 4) % 4;
+}
+
+export function selectHandCard(state, index) {
+  if (index >= 0 && index < state.hand.length) {
+    state.selectedHandIndex = index;
+    state.tool = 'block';
+  }
+}
+
+export function setTool(state, tool) {
+  state.tool = tool === 'tower' ? 'tower' : 'block';
+}
+
+export function placeSelectedBlock(state, anchorCol, anchorRow) {
+  if (state.phase === 'victory' || state.phase === 'defeat') {
+    return { ok: false, reason: '遊戲已結束' };
+  }
+  const card = getSelectedCard(state);
+  if (!card) return { ok: false, reason: '沒有可放置的方塊' };
+
+  const preview = previewSelectedBlock(state, anchorCol, anchorRow);
+  if (!preview.ok) return preview;
+
+  for (const c of preview.cells) {
+    state.grid[cellIndex(c.col, c.row, state.cols)] = CELL.WALL;
+  }
+
+  state.distanceField = preview.distanceField;
+  state.spawnPaths = preview.paths;
+  state.totalPathLength = preview.nextDist;
+
+  // Reroute any active enemies cleanly from their current cell
+  for (const e of state.enemies) {
+    if (e.dead || e.reachedCore) continue;
+    const ec = Math.max(0, Math.min(state.cols - 1, Math.round(e.x)));
+    const er = Math.max(0, Math.min(state.rows - 1, Math.round(e.z)));
+    const newPath = tracePath(state.distanceField, state.cols, state.rows, ec, er);
+    if (newPath && newPath.length >= 1) {
+      e.waypoints = newPath.slice(1); // skip current cell center
+      e.remainingPathDist = computeRemainingPathDist(e);
+    }
+  }
+
+  // Replenish played card immediately in M1 so players can freely sculpt mazes
+  state.hand[state.selectedHandIndex] = {
+    uid: state.nextCardUid++,
+    shapeId: drawCardId(state.rng),
+  };
+
+  state.events.push({
+    type: 'block_placed',
+    cells: preview.cells,
+    delta: preview.delta,
+    color: preview.color,
+  });
+
+  return { ok: true, cells: preview.cells, delta: preview.delta, nextDist: preview.nextDist };
+}
+
+export function canPlaceTower(state, col, row, towerType = 'arrow') {
+  const def = TOWERS[towerType];
+  if (!def) return { ok: false, reason: '未知防禦塔' };
+  if (col < 0 || col >= state.cols || row < 0 || row >= state.rows) {
+    return { ok: false, reason: '超出地圖邊界' };
+  }
+  const idx = cellIndex(col, row, state.cols);
+  const cellVal = state.grid[idx];
+  const bonus = state.bonusGrid[idx];
+  // Can mount on placed WALL tiles or elevated BONUS tiles (if empty/wall)
+  const validSurface = cellVal === CELL.WALL || (cellVal === CELL.EMPTY && bonus !== BONUS.NONE);
+  if (!validSurface) {
+    return { ok: false, reason: '箭塔必須架在石牆頂端或高台格' };
+  }
+  if (state.towerGrid[idx] !== -1) {
+    return { ok: false, reason: '該格已有防禦塔' };
+  }
+  if (state.gold < def.cost) {
+    return { ok: false, reason: `金幣不足（需 ${def.cost}g）` };
+  }
+  return { ok: true, reason: '', def, bonus };
+}
+
+export function placeTower(state, col, row, towerType = 'arrow') {
+  if (state.phase === 'victory' || state.phase === 'defeat') {
+    return { ok: false, reason: '遊戲已結束' };
+  }
+  const check = canPlaceTower(state, col, row, towerType);
+  if (!check.ok) return check;
+
+  const { def, bonus } = check;
+  const idx = cellIndex(col, row, state.cols);
+  const rangeMult = bonus === BONUS.RANGE ? 1.2 : 1.0;
+  const hasteMult = bonus === BONUS.HASTE ? 1.2 : 1.0;
+
+  const tower = {
+    id: state.nextEntityId++,
+    type: def.id,
+    col,
+    row,
+    level: 1,
+    damage: def.damage,
+    fireRate: def.fireRate * hasteMult,
+    range: def.range * rangeMult,
+    projectileSpeed: def.projectileSpeed,
+    targeting: def.defaultTargeting,
+    cooldown: 0,
+    angle: Math.PI, // facing -X toward spawns by default
+    recoil: 0,
+    elevation: state.grid[idx] === CELL.WALL ? 0.88 : 0.25,
+  };
+
+  state.gold -= def.cost;
+  state.towerGrid[idx] = tower.id;
+  state.towers.push(tower);
+  state.events.push({ type: 'tower_placed', tower });
+  return { ok: true, tower };
+}
+
+export function startNextWave(state) {
+  if (state.phase !== 'prep') return { ok: false, reason: '波次進行中' };
+  if (state.waveIndex >= state.waves.length) return { ok: false, reason: '已完成所有波次' };
+
+  const wave = state.waves[state.waveIndex];
+  const queue = [];
+  let t = 0.2;
+  for (const group of wave.groups) {
+    for (let i = 0; i < group.count; i++) {
+      queue.push({ time: t, type: group.type });
+      t += group.spacing;
+    }
+    t += 0.6;
+  }
+
+  state.spawnQueue = queue;
+  state.phase = 'combat';
+  state.events.push({ type: 'wave_started', wave: state.waveIndex + 1 });
+  return { ok: true };
+}
+
+export function toggleSpeed(state) {
+  state.speed = state.speed === 1 ? 2 : 1;
+  return state.speed;
+}
+
+export function computeRemainingPathDist(enemy) {
+  if (!enemy.waypoints || enemy.waypoints.length === 0) return 0;
+  let dist = Math.hypot(enemy.waypoints[0].col - enemy.x, enemy.waypoints[0].row - enemy.z);
+  for (let i = 1; i < enemy.waypoints.length; i++) {
+    dist += Math.hypot(
+      enemy.waypoints[i].col - enemy.waypoints[i - 1].col,
+      enemy.waypoints[i].row - enemy.waypoints[i - 1].row
+    );
+  }
+  return dist;
+}
+
+export function spawnEnemyAt(state, type, spawnIndex = null) {
+  const def = ENEMIES[type];
+  if (!def) return null;
+  const idx = spawnIndex !== null ? spawnIndex : (state.spawnRoundRobin++ % state.spawns.length);
+  const spawn = state.spawns[idx];
+  const path = tracePath(state.distanceField, state.cols, state.rows, spawn.col, spawn.row);
+  const hpMult = 1 + state.waveIndex * 0.14;
+
+  const enemy = {
+    id: state.nextEntityId++,
+    type: def.id,
+    x: spawn.col,
+    z: spawn.row,
+    hp: Math.round(def.hp * hpMult),
+    maxHp: Math.round(def.hp * hpMult),
+    speed: def.speed,
+    armor: def.armor,
+    bounty: def.bounty,
+    coreDamage: def.coreDamage,
+    color: def.color,
+    scale: def.scale,
+    waypoints: path ? path.slice(1) : [],
+    remainingPathDist: 0,
+    travelled: 0,
+    hitFlash: 0,
+    dead: false,
+    reachedCore: false,
+  };
+  enemy.remainingPathDist = computeRemainingPathDist(enemy);
+  state.enemies.push(enemy);
+  return enemy;
+}
+
+/**
+ * Select a living target within range using the tower's targeting priority.
+ * Default "first" picks the enemy with the SMALLEST remaining path distance to core.
+ */
+export function selectTarget(tower, enemies) {
+  const rangeSq = tower.range * tower.range;
+  let best = null;
+  let bestScore = Infinity;
+
+  for (const e of enemies) {
+    if (e.dead || e.reachedCore) continue;
+    const dx = e.x - tower.col;
+    const dz = e.z - tower.row;
+    const dSq = dx * dx + dz * dz;
+    if (dSq > rangeSq) continue;
+
+    let score;
+    if (tower.targeting === 'closest') {
+      score = dSq;
+    } else if (tower.targeting === 'strongest') {
+      score = -e.hp;
+    } else {
+      // 'first' (most progress = least remaining distance to core)
+      score = e.remainingPathDist;
+    }
+
+    if (score < bestScore) {
+      bestScore = score;
+      best = e;
+    }
+  }
+  return best;
+}
+
+/**
+ * Advance simulation by rawDt seconds (scaled by state.speed).
+ * Enemy movement carries leftover distance across corners so high-speed units never stall.
+ */
+export function stepSimulation(state, rawDt) {
+  if (state.phase === 'victory' || state.phase === 'defeat') return;
+  const clamped = Math.min(Math.max(rawDt, 0), 0.1);
+  const dt = clamped * state.speed;
+  state.elapsed += dt;
+
+  // 1. Spawn scheduled enemies
+  if (state.phase === 'combat' && state.spawnQueue.length > 0) {
+    for (let i = state.spawnQueue.length - 1; i >= 0; i--) {
+      state.spawnQueue[i].time -= dt;
+      if (state.spawnQueue[i].time <= 0) {
+        const entry = state.spawnQueue.splice(i, 1)[0];
+        spawnEnemyAt(state, entry.type);
+      }
+    }
+  }
+
+  // 2. Move enemies with corner carry-over
+  for (const e of state.enemies) {
+    if (e.dead || e.reachedCore) continue;
+    if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
+
+    let budget = e.speed * dt;
+    while (budget > 0 && e.waypoints.length > 0) {
+      const target = e.waypoints[0];
+      const dx = target.col - e.x;
+      const dz = target.row - e.z;
+      const dist = Math.hypot(dx, dz);
+
+      if (dist <= budget) {
+        e.x = target.col;
+        e.z = target.row;
+        e.travelled += dist;
+        budget -= dist;
+        e.waypoints.shift();
+      } else {
+        const inv = 1 / dist;
+        e.x += dx * inv * budget;
+        e.z += dz * inv * budget;
+        e.travelled += budget;
+        budget = 0;
+      }
+    }
+
+    e.remainingPathDist = computeRemainingPathDist(e);
+
+    if (e.waypoints.length === 0) {
+      e.reachedCore = true;
+      state.coreHp = Math.max(0, state.coreHp - e.coreDamage);
+      state.events.push({ type: 'core_hit', damage: e.coreDamage, x: e.x, z: e.z });
+      if (state.coreHp <= 0) {
+        state.phase = 'defeat';
+        state.events.push({ type: 'defeat' });
+        return;
+      }
+    }
+  }
+
+  // 3. Towers aim & fire
+  for (const t of state.towers) {
+    if (t.cooldown > 0) t.cooldown = Math.max(0, t.cooldown - dt);
+    if (t.recoil > 0) t.recoil = Math.max(0, t.recoil - dt * 5);
+
+    const target = selectTarget(t, state.enemies);
+    if (target) {
+      t.angle = Math.atan2(target.x - t.col, target.z - t.row);
+      if (t.cooldown <= 0) {
+        t.cooldown = 1 / t.fireRate;
+        t.recoil = 1;
+        state.projectiles.push({
+          id: state.nextEntityId++,
+          x: t.col,
+          y: t.elevation + 0.65,
+          z: t.row,
+          targetId: target.id,
+          lastX: target.x,
+          lastZ: target.z,
+          speed: t.projectileSpeed,
+          damage: t.damage,
+          done: false,
+        });
+        state.events.push({ type: 'tower_shot', tower: t });
+      }
+    }
+  }
+
+  // 4. Advance projectiles
+  for (const p of state.projectiles) {
+    if (p.done) continue;
+    const target = state.enemies.find((e) => e.id === p.targetId && !e.dead && !e.reachedCore);
+    if (target) {
+      p.lastX = target.x;
+      p.lastZ = target.z;
+    }
+    const dx = p.lastX - p.x;
+    const dz = p.lastZ - p.z;
+    const dist = Math.hypot(dx, dz);
+    const step = p.speed * dt;
+    if (dist <= step + 0.15) {
+      p.done = true;
+      if (target) {
+        const dealt = Math.max(1, Math.round(p.damage * (1 - target.armor)));
+        target.hp -= dealt;
+        target.hitFlash = 0.14;
+        state.events.push({ type: 'enemy_hit', x: target.x, z: target.z, damage: dealt });
+        if (target.hp <= 0) {
+          target.dead = true;
+          state.gold += target.bounty;
+          state.events.push({ type: 'enemy_killed', enemy: target, bounty: target.bounty });
+        }
+      }
+    } else {
+      const inv = 1 / dist;
+      p.x += dx * inv * step;
+      p.z += dz * inv * step;
+    }
+  }
+
+  // 5. Compact dead/finished lists
+  state.enemies = state.enemies.filter((e) => !e.dead && !e.reachedCore);
+  state.projectiles = state.projectiles.filter((p) => !p.done);
+
+  // 6. Check wave clear
+  if (state.phase === 'combat' && state.spawnQueue.length === 0 && state.enemies.length === 0) {
+    const wave = state.waves[state.waveIndex];
+    state.gold += wave.clearBonus;
+    state.events.push({ type: 'wave_cleared', wave: state.waveIndex + 1, bonus: wave.clearBonus });
+    state.waveIndex += 1;
+    if (state.waveIndex >= state.waves.length) {
+      state.phase = 'victory';
+      state.events.push({ type: 'victory' });
+    } else {
+      state.phase = 'prep';
+    }
+  }
+}
+
+export function drainEvents(state) {
+  if (state.events.length === 0) return [];
+  const out = state.events;
+  state.events = [];
+  return out;
+}
