@@ -1,0 +1,13 @@
+{
+  "install": "sed -i '/case \\$- in/,/esac/d' ~/.bashrc 2>/dev/null || true; if ! command -v wrangler >/dev/null 2>&1; then if [ -w \"$(npm prefix -g)\" ]; then npm install -g wrangler --allow-scripts=esbuild,workerd --no-audit --no-fund || npm install -g wrangler --no-audit --no-fund; else mkdir -p \"$HOME/.npm-global\"; npm install --prefix \"$HOME/.npm-global\" -g wrangler --allow-scripts=esbuild,workerd --no-audit --no-fund || npm install --prefix \"$HOME/.npm-global\" -g wrangler --no-audit --no-fund; grep -qxF 'export PATH=\"$HOME/.npm-global/bin:$PATH\"' ~/.bashrc || echo 'export PATH=\"$HOME/.npm-global/bin:$PATH\"' >> ~/.bashrc; export PATH=\"$HOME/.npm-global/bin:$PATH\"; fi; fi && npm run check && for f in scripts/*.js; do node --check \"$f\"; done",
+  "terminals": [
+    {
+      "name": "Game Server",
+      "command": "python3 -m http.server 8080 --bind 127.0.0.1"
+    },
+    {
+      "name": "Relay Worker",
+      "command": "WRANGLER_SEND_METRICS=false wrangler dev --config relay/wrangler.jsonc --ip 127.0.0.1 --port 8787 --inspector-port 0"
+    }
+  ]
+}
