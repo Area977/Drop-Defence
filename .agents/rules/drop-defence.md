@@ -15,6 +15,7 @@ When starting a fresh conversation in this project, establish exact context from
 ## 2. Active v3.0 Architecture & Boundaries
 - **Engine**: Plain ES Modules + **Three.js `0.187.0`** via CDN importmap in `index.html` (zero build step; must run cleanly on GitHub Pages and `http://127.0.0.1:8080`).
 - **Keep `src/core/` pure**: `src/core/constants.js`, `src/core/pathfinding.js`, and `src/core/sim.js` MUST stay free of `window`, `document`, and `three` imports so `npm run test:core` runs deterministically in Node.
+- **Mobile-First Priority (D-013)**: Drop Defence is primarily a mobile game; mobile GPU performance, memory hygiene (zero per-frame/per-particle material leaks, adaptive DPR/shadows, capped particles), touch ergonomics, and cellular/app-switch network resilience always take priority over PC.
 - **Visual Direction (D-009)**: Bright sunlit outdoor storybook Low-Poly valley (*Fat Princess Adventures* / *Emberward* / *Thronefall* feel), 2×2 Medieval Castle Keep, real tree/rock obstacles (`CELL.OBSTACLE`), zero bonus pedestals, danger-crimson enemy fiber-optic paths, cyan build previews, 360° horizontal orbit + `45°–55°` pitch ⇄ North-up top-down (`V`), and exact ground-projected circular attack range.
 - **Legacy Files**: `v2.7` side-view HD-2D is archived on `legacy/v2.7` / `v2.7-legacy`. Do not wire `scripts/hd2d-*.js` into `v3.0`.
 - **Milestones**:

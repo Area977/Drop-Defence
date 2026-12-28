@@ -1,10 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
 
 const LOBBY_GRACE_MS = 90_000;
-const MATCH_GRACE_MS = 20_000;
+const MATCH_GRACE_MS = 45_000;
 const ENDED_TTL_MS = 300_000;
 const STALE_SOCKET_MS = 45_000;
-const MAX_MESSAGE_BYTES = 8192;
+const MAX_MESSAGE_BYTES = 65536;
 const ALLOWED_MONSTERS = new Set(["goblin", "orc", "slime", "bat"]);
 
 const CORS_HEADERS = {
@@ -706,6 +706,79 @@ export class DropDefenceRoom extends DurableObject {
         kills: Math.floor(clampFinite(msg.kills, 0, 0, 100000)),
       };
       for (const o of others) this._send(o, sanitized);
+      return;
+    }
+
+    // --- Drop Defence v3.0 M3 Co-op (Host-Authoritative) ---
+    if (type === "coop_action") {
+      if (typeof msg.action !== "string" || msg.action.length === 0 || msg.action.length > 48) {
+        return;
+      }
+      const forwarded = {
+        type: "coop_action",
+        from: att.role,
+        action: msg.action,
+        seq: clampFinite(msg.seq, 0, 0, 1e9),
+        payload: msg.payload && typeof msg.payload === "object" ? msg.payload : {},
+      };
+      for (const o of others) this._send(o, forwarded);
+      return;
+    }
+
+    if (type === "coop_sync") {
+      if (att.role !== "host") return;
+      if (!msg.snap || typeof msg.snap !== "object") return;
+      const forwarded = {
+        type: "coop_sync",
+        from: "host",
+        full: Boolean(msg.full),
+        snap: msg.snap,
+        events: Array.isArray(msg.events) ? msg.events.slice(0, 64) : [],
+      };
+      for (const g of live.join) this._send(g, forwarded);
+      return;
+    }
+
+    if (type === "coop_ghost") {
+      const forwarded = {
+        type: "coop_ghost",
+        from: att.role,
+        active: Boolean(msg.active),
+        kind: msg.kind === "tower" ? "tower" : "block",
+        shapeId: typeof msg.shapeId === "string" ? msg.shapeId.slice(0, 4) : "",
+        rotation: Math.floor(clampFinite(msg.rotation, 0, 0, 3)),
+        towerType: typeof msg.towerType === "string" ? msg.towerType.slice(0, 20) : "",
+        col: Math.floor(clampFinite(msg.col, -1, -1, 64)),
+        row: Math.floor(clampFinite(msg.row, -1, -1, 64)),
+        ok: Boolean(msg.ok),
+      };
+      for (const o of others) this._send(o, forwarded);
+      return;
+    }
+
+    if (type === "coop_ready") {
+      const forwarded = {
+        type: "coop_ready",
+        from: att.role,
+        ready: Boolean(msg.ready),
+      };
+      for (const o of others) this._send(o, forwarded);
+      return;
+    }
+
+    if (type === "coop_match_end") {
+      if (att.role !== "host") return;
+      st = this._saveState({
+        phase: "ended",
+        rematch_host: 0,
+        rematch_guest: 0,
+      });
+      const outcome = msg.outcome === "victory" ? "victory" : "defeat";
+      for (const g of live.join) {
+        this._send(g, { type: "coop_match_end", outcome });
+      }
+      await this._scheduleNextAlarm(st);
+      return;
     }
   }
 
@@ -797,7 +870,8 @@ export default {
       return jsonResponse({
         ok: true,
         service: "drop-defence-relay",
-        version: "1.0.0",
+        version: "2.0.0",
+        protocols: ["pvp-v1", "coop-v3"],
       });
     }
 

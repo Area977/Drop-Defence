@@ -1,5 +1,6 @@
-// Drop Defence v3.0 — Outdoor Storybook Low-Poly meshes (Fat Princess Adventures style)
+// Drop Defence v3.0 — Outdoor Storybook Low-Poly meshes (M2 Towers, Runes, Enemies & Boss)
 import * as THREE from 'three';
+import { RUNES } from '../core/constants.js';
 
 export const WALL_HEIGHT = 0.88;
 
@@ -23,6 +24,7 @@ function getSharedGeos() {
     wallMerlon: new THREE.BoxGeometry(0.19, 0.14, 0.19),
     wallPad: new THREE.BoxGeometry(0.54, 0.04, 0.54),
     hpBg: new THREE.PlaneGeometry(0.68, 0.12),
+    hpBgMat: new THREE.MeshBasicMaterial({ color: 0x1a1e2e, side: THREE.DoubleSide }),
     hpFill: new THREE.PlaneGeometry(0.62, 0.072),
   };
   return sharedGeos;
@@ -271,8 +273,54 @@ export function createWallBlockMesh(shapeDefOrColor) {
   return group;
 }
 
+function createTowerDecorations(radius = 0.38, orbY = 1.02) {
+  const levelPips = [];
+  const pipGeo = new THREE.OctahedronGeometry(0.068, 0);
+  const pipMatOn = stdMat(0xffd24a, 0.25, 0.55, { emissive: 0xc98a10, emissiveIntensity: 0.45 });
+  for (let i = 0; i < 3; i++) {
+    const pip = new THREE.Mesh(pipGeo, pipMatOn);
+    const angle = (i - 1) * 0.48;
+    pip.position.set(Math.sin(angle) * radius, 0.28, Math.cos(angle) * radius);
+    pip.visible = false;
+    levelPips.push(pip);
+  }
+
+  const runeOrbMat = stdMat(0xffffff, 0.2, 0.15, { emissive: 0xffffff, emissiveIntensity: 0.85 });
+  const runeOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.105, 0), runeOrbMat);
+  runeOrb.position.set(radius * 0.88, orbY, -radius * 0.5);
+  runeOrb.visible = false;
+
+  return { levelPips, runeOrb };
+}
+
+export function updateTowerVisuals(entry, tower) {
+  if (!entry || !tower) return;
+  const lvl = tower.level || 1;
+  const scaleBump = lvl === 3 ? 1.12 : lvl === 2 ? 1.055 : 1.0;
+  entry.group.scale.setScalar(scaleBump);
+
+  if (entry.levelPips) {
+    for (let i = 0; i < entry.levelPips.length; i++) {
+      // Lv.1 shows 0 gold pips, Lv.2 shows 2 pips, Lv.3 shows all 3 glowing pips
+      entry.levelPips[i].visible = lvl >= 2 && (lvl === 3 ? true : i < 2);
+    }
+  }
+
+  if (entry.runeOrb) {
+    const runeId = tower.rune?.runeId || null;
+    const runeDef = runeId ? RUNES[runeId] : null;
+    if (runeDef) {
+      entry.runeOrb.visible = true;
+      entry.runeOrb.material.color.set(runeDef.color);
+      entry.runeOrb.material.emissive.set(runeDef.color);
+    } else {
+      entry.runeOrb.visible = false;
+    }
+  }
+}
+
 /**
- * Chunky Fat Princess Adventures-style ballista watchtower.
+ * Chunky Fat Princess Adventures-style ballista watchtower (Lv.1-3 + rune orb).
  */
 export function createArrowTowerMesh() {
   const group = new THREE.Group();
@@ -353,7 +401,332 @@ export function createArrowTowerMesh() {
   flag.castShadow = true;
   group.add(flag);
 
-  return { group, turret, bow, flag };
+  const { levelPips, runeOrb } = createTowerDecorations(0.39, 1.05);
+  for (const p of levelPips) group.add(p);
+  group.add(runeOrb);
+
+  return { group, turret, bow, flag, levelPips, runeOrb };
+}
+
+export function createFrostTowerMesh() {
+  const group = new THREE.Group();
+
+  const plinth = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.33, 0.42, 0.36, 6),
+    stdMat(0xd6ecfa, 0.62, 0.05)
+  );
+  plinth.position.y = 0.18;
+  plinth.castShadow = true;
+  plinth.receiveShadow = true;
+  group.add(plinth);
+
+  const rim = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.38, 0.36, 0.1, 6),
+    stdMat(0x4ba8db, 0.4, 0.12)
+  );
+  rim.position.y = 0.4;
+  rim.castShadow = true;
+  group.add(rim);
+
+  const turret = new THREE.Group();
+  turret.position.y = 0.72;
+  const bow = new THREE.Group();
+
+  const iceMat = stdMat(0x7be8ff, 0.18, 0.1, { emissive: 0x1ea8e8, emissiveIntensity: 0.55 });
+  const spire = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.82, 6), iceMat);
+  spire.position.y = 0.18;
+  spire.castShadow = true;
+
+  const coreBase = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.34, 6), iceMat);
+  coreBase.rotation.x = Math.PI;
+  coreBase.position.y = -0.08;
+
+  const shards = new THREE.Group();
+  const shardGeo = new THREE.OctahedronGeometry(0.095, 0);
+  for (let i = 0; i < 3; i++) {
+    const a = (i * Math.PI * 2) / 3;
+    const s = new THREE.Mesh(shardGeo, stdMat(0xc4f6ff, 0.15, 0.05, { emissive: 0x45c8ff, emissiveIntensity: 0.65 }));
+    s.position.set(Math.cos(a) * 0.33, 0.12, Math.sin(a) * 0.33);
+    shards.add(s);
+  }
+
+  bow.add(spire, coreBase);
+  turret.add(bow, shards);
+  group.add(turret);
+
+  const { levelPips, runeOrb } = createTowerDecorations(0.4, 1.12);
+  for (const p of levelPips) group.add(p);
+  group.add(runeOrb);
+
+  return { group, turret, bow, flag: null, spinner: shards, levelPips, runeOrb };
+}
+
+export function createFlameTowerMesh() {
+  const group = new THREE.Group();
+
+  const base = new THREE.Mesh(
+    new THREE.BoxGeometry(0.68, 0.34, 0.68),
+    stdMat(0x7a4236, 0.84, 0.08)
+  );
+  base.position.y = 0.17;
+  base.castShadow = true;
+  base.receiveShadow = true;
+  group.add(base);
+
+  const collar = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.37, 0.3, 0.16, 8),
+    stdMat(0x3a3538, 0.45, 0.62)
+  );
+  collar.position.y = 0.42;
+  collar.castShadow = true;
+  group.add(collar);
+
+  const bowl = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.34, 0.24, 0.18, 8),
+    stdMat(0xc98828, 0.38, 0.62)
+  );
+  bowl.position.y = 0.56;
+  bowl.castShadow = true;
+  group.add(bowl);
+
+  const turret = new THREE.Group();
+  turret.position.y = 0.72;
+  const bow = new THREE.Group();
+
+  const outerFlame = new THREE.Mesh(
+    new THREE.ConeGeometry(0.24, 0.62, 6),
+    stdMat(0xff6b24, 0.26, 0.0, { emissive: 0xe63c12, emissiveIntensity: 0.82 })
+  );
+  outerFlame.position.y = 0.16;
+  const innerFlame = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.16, 0),
+    stdMat(0xffe066, 0.2, 0.0, { emissive: 0xffa624, emissiveIntensity: 0.9 })
+  );
+  innerFlame.position.y = 0.08;
+  const nozzle = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.08, 0.11, 0.32, 6),
+    stdMat(0x3b353a, 0.45, 0.65)
+  );
+  nozzle.rotation.x = Math.PI / 2;
+  nozzle.position.set(0, -0.04, 0.26);
+
+  bow.add(outerFlame, innerFlame, nozzle);
+  turret.add(bow);
+  group.add(turret);
+
+  const { levelPips, runeOrb } = createTowerDecorations(0.41, 1.08);
+  for (const p of levelPips) group.add(p);
+  group.add(runeOrb);
+
+  return { group, turret, bow, flag: null, flameMesh: outerFlame, levelPips, runeOrb };
+}
+
+export function createArcaneTowerMesh() {
+  const group = new THREE.Group();
+
+  const plinth = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.32, 0.42, 0.32, 8),
+    stdMat(0x3a324f, 0.6, 0.25)
+  );
+  plinth.position.y = 0.16;
+  plinth.castShadow = true;
+  plinth.receiveShadow = true;
+  group.add(plinth);
+
+  const obelisk = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.18, 0.3, 0.72, 4),
+    stdMat(0x4c3f6e, 0.52, 0.28)
+  );
+  obelisk.position.y = 0.64;
+  obelisk.rotation.y = Math.PI / 4;
+  obelisk.castShadow = true;
+  group.add(obelisk);
+
+  const goldTrim = new THREE.Mesh(
+    new THREE.BoxGeometry(0.44, 0.08, 0.44),
+    stdMat(0xf0c246, 0.3, 0.72)
+  );
+  goldTrim.position.y = 0.36;
+  group.add(goldTrim);
+
+  const turret = new THREE.Group();
+  turret.position.y = 1.1;
+  const bow = new THREE.Group();
+
+  const crystal = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.22, 0),
+    stdMat(0xc482ff, 0.18, 0.12, { emissive: 0x8f38ff, emissiveIntensity: 0.9 })
+  );
+  crystal.scale.set(0.85, 1.32, 0.85);
+
+  const ringA = new THREE.Mesh(
+    new THREE.TorusGeometry(0.3, 0.032, 6, 16),
+    stdMat(0xf5c84a, 0.32, 0.7)
+  );
+  const ringB = new THREE.Mesh(
+    new THREE.TorusGeometry(0.24, 0.025, 6, 16),
+    stdMat(0x62ecff, 0.25, 0.2, { emissive: 0x26b8e8, emissiveIntensity: 0.6 })
+  );
+  ringB.rotation.x = Math.PI / 2;
+
+  bow.add(crystal);
+  turret.add(bow, ringA, ringB);
+  group.add(turret);
+
+  const { levelPips, runeOrb } = createTowerDecorations(0.4, 1.24);
+  for (const p of levelPips) group.add(p);
+  group.add(runeOrb);
+
+  return { group, turret, bow, flag: null, spinner: ringA, spinnerB: ringB, levelPips, runeOrb };
+}
+
+export function createMortarTowerMesh() {
+  const group = new THREE.Group();
+
+  // Chunky 2x2 fortified bastion spanning 4 wall blocks cleanly
+  const bastion = new THREE.Mesh(
+    new THREE.BoxGeometry(1.84, 0.34, 1.84),
+    stdMat(0xd9ccb2, 0.82, 0.05)
+  );
+  bastion.position.y = 0.17;
+  bastion.castShadow = true;
+  bastion.receiveShadow = true;
+  group.add(bastion);
+
+  const rim = new THREE.Mesh(
+    new THREE.BoxGeometry(1.66, 0.12, 1.66),
+    stdMat(0x565c6b, 0.56, 0.48)
+  );
+  rim.position.y = 0.38;
+  rim.castShadow = true;
+  group.add(rim);
+
+  // 4 corner bollards + brass trim
+  const bollardGeo = new THREE.CylinderGeometry(0.14, 0.16, 0.38, 6);
+  const bollardMat = stdMat(0x464a57, 0.5, 0.55);
+  for (const [bx, bz] of [[-0.76, -0.76], [0.76, -0.76], [-0.76, 0.76], [0.76, 0.76]]) {
+    const b = new THREE.Mesh(bollardGeo, bollardMat);
+    b.position.set(bx, 0.44, bz);
+    b.castShadow = true;
+    group.add(b);
+  }
+
+  // Swivel steel turntable
+  const turntable = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.58, 0.64, 0.18, 12),
+    stdMat(0xf0b932, 0.36, 0.64)
+  );
+  turntable.position.y = 0.52;
+  turntable.castShadow = true;
+  group.add(turntable);
+
+  // Rotating mortar carriage + heavy stubby cannon barrel
+  const turret = new THREE.Group();
+  turret.position.y = 0.76;
+
+  const sideMat = stdMat(0x6b4528, 0.82, 0.0);
+  const cheekL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.38, 0.78), sideMat);
+  cheekL.position.set(-0.36, 0.02, 0);
+  cheekL.castShadow = true;
+  const cheekR = cheekL.clone();
+  cheekR.position.x = 0.36;
+  turret.add(cheekL, cheekR);
+
+  const bow = new THREE.Group();
+  const barrelMat = stdMat(0x3a3e4a, 0.42, 0.72);
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.34, 0.96, 10), barrelMat);
+  barrel.rotation.x = Math.PI * 0.24; // pitched upward for lobbing arc shells
+  barrel.position.set(0, 0.36, 0.22);
+  barrel.castShadow = true;
+
+  const muzzleRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.24, 0.055, 6, 12),
+    stdMat(0xf0b932, 0.32, 0.72)
+  );
+  muzzleRing.rotation.x = Math.PI * 0.74;
+  muzzleRing.position.set(0, 0.69, 0.54);
+
+  const breech = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 6), barrelMat);
+  breech.position.set(0, 0.06, -0.06);
+
+  bow.add(barrel, muzzleRing, breech);
+  turret.add(bow);
+  group.add(turret);
+
+  // Ammo stack decorative cannonballs
+  const ballGeo = new THREE.SphereGeometry(0.11, 7, 6);
+  const ballMat = stdMat(0x282b34, 0.4, 0.75);
+  for (const [ax, ay, az] of [[-0.56, 0.52, -0.52], [-0.36, 0.52, -0.54], [-0.46, 0.68, -0.52]]) {
+    const ball = new THREE.Mesh(ballGeo, ballMat);
+    ball.position.set(ax, ay, az);
+    group.add(ball);
+  }
+
+  const { levelPips, runeOrb } = createTowerDecorations(0.76, 1.38);
+  for (const p of levelPips) group.add(p);
+  group.add(runeOrb);
+
+  return { group, turret, bow, flag: null, levelPips, runeOrb };
+}
+
+export function createTowerMesh(tower, { showOwnerRing = false } = {}) {
+  let entry;
+  switch (tower.type) {
+    case 'frost':
+      entry = createFrostTowerMesh();
+      break;
+    case 'flame':
+      entry = createFlameTowerMesh();
+      break;
+    case 'arcane':
+      entry = createArcaneTowerMesh();
+      break;
+    case 'mortar':
+      entry = createMortarTowerMesh();
+      break;
+    case 'arrow':
+    default:
+      entry = createArrowTowerMesh();
+      break;
+  }
+  if (showOwnerRing || tower.showOwnerRing) {
+    const innerR = tower.footprint > 1 ? 0.86 : 0.42;
+    const outerR = tower.footprint > 1 ? 0.99 : 0.51;
+    const ringGeo = new THREE.RingGeometry(innerR, outerR, 24);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ownerHex = tower.ownerIndex === 1 ? 0xf472b6 : 0x38bdf8;
+    const ring = new THREE.Mesh(
+      ringGeo,
+      new THREE.MeshBasicMaterial({
+        color: ownerHex,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    ring.position.y = 0.03;
+    ring.renderOrder = 2;
+    entry.group.add(ring);
+    entry.ownerRing = ring;
+  }
+  updateTowerVisuals(entry, tower);
+  return entry;
+}
+
+export function createImpactRingMesh(colorHex = 0xffb84d) {
+  const geo = new THREE.RingGeometry(0.68, 1.0, 28);
+  geo.rotateX(-Math.PI / 2);
+  const mat = new THREE.MeshBasicMaterial({
+    color: colorHex,
+    transparent: true,
+    opacity: 0.85,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.renderOrder = 3;
+  return mesh;
 }
 
 /**
@@ -421,6 +794,92 @@ export function createEnemyMesh(enemy) {
     hornR.position.x = 0.22;
     hornR.rotation.z = -0.45;
     bodyGroup.add(torso, helm, visor, pauldronL, pauldronR, shield, hornL, hornR);
+  } else if (enemy.type === 'slime' || enemy.type === 'slimelet') {
+    const gelMat = registerMat(stdMat(enemy.color, 0.28, 0.05, { transparent: true, opacity: 0.92 }));
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0x182b18 });
+    const highlightMat = new THREE.MeshBasicMaterial({ color: 0xe6ffd6 });
+
+    const dome = new THREE.Mesh(new THREE.DodecahedronGeometry(0.36, 0), gelMat);
+    dome.position.y = 0.28;
+    dome.scale.set(1.12, 0.82, 1.08);
+    dome.castShadow = true;
+
+    const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.085, 0.05), eyeMat);
+    eyeL.position.set(-0.12, 0.34, 0.33);
+    const eyeR = eyeL.clone();
+    eyeR.position.x = 0.12;
+    const gleam = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.07, 0.08), highlightMat);
+    gleam.position.set(-0.14, 0.5, 0.12);
+    bodyGroup.add(dome, eyeL, eyeR, gleam);
+  } else if (enemy.type === 'healer') {
+    const robeMat = registerMat(stdMat(enemy.color, 0.7, 0.0));
+    const skinMat = registerMat(stdMat(0x72c288, 0.65, 0.0));
+    const hoodMat = registerMat(stdMat(0x166e56, 0.82, 0.0));
+    const staffMat = stdMat(0x6e4a2a, 0.85, 0.0);
+    const orbMat = stdMat(0x7effbe, 0.18, 0.0, { emissive: 0x1de088, emissiveIntensity: 0.85 });
+
+    const robe = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.56, 6), robeMat);
+    robe.position.y = 0.28;
+    robe.castShadow = true;
+    const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.22, 0), skinMat);
+    head.position.y = 0.6;
+    head.castShadow = true;
+    const hood = new THREE.Mesh(new THREE.ConeGeometry(0.27, 0.28, 5), hoodMat);
+    hood.position.set(0, 0.76, -0.02);
+    const staff = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.04, 0.85, 5), staffMat);
+    staff.position.set(0.28, 0.44, 0.12);
+    const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.12, 0), orbMat);
+    orb.position.set(0.28, 0.9, 0.12);
+    bodyGroup.add(robe, head, hood, staff, orb);
+  } else if (enemy.type === 'boss_elite' || enemy.type === 'boss') {
+    const isFinal = enemy.type === 'boss';
+    const skinMat = registerMat(stdMat(enemy.color, 0.6, 0.06));
+    const plateMat = registerMat(stdMat(isFinal ? 0x2c2233 : 0x454a5c, 0.42, 0.65));
+    const goldMat = stdMat(0xf5c542, 0.28, 0.75);
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffef5c });
+
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.56, 0.46), plateMat);
+    torso.position.y = 0.36;
+    torso.castShadow = true;
+    const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.28, 0), skinMat);
+    head.position.y = 0.78;
+    head.castShadow = true;
+
+    const shoulderL = new THREE.Mesh(new THREE.DodecahedronGeometry(0.2, 0), plateMat);
+    shoulderL.position.set(-0.42, 0.58, 0);
+    shoulderL.castShadow = true;
+    const shoulderR = shoulderL.clone();
+    shoulderR.position.x = 0.42;
+
+    const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.06, 0.06), eyeMat);
+    eyeL.position.set(-0.1, 0.8, 0.24);
+    const eyeR = eyeL.clone();
+    eyeR.position.x = 0.1;
+
+    // Crown for final Boss, twin horns for Elite Mini-Boss
+    if (isFinal) {
+      const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.18, 6), goldMat);
+      crown.position.set(0, 1.04, 0);
+      bodyGroup.add(crown);
+    } else {
+      const hornL = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.32, 4), stdMat(0xf0e4cc, 0.65, 0.0));
+      hornL.position.set(-0.22, 1.04, 0);
+      hornL.rotation.z = 0.45;
+      const hornR = hornL.clone();
+      hornR.position.x = 0.22;
+      hornR.rotation.z = -0.45;
+      bodyGroup.add(hornL, hornR);
+    }
+
+    // Oversized warhammer
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.88, 6), stdMat(0x5a3c22, 0.85, 0.0));
+    handle.position.set(0.46, 0.52, 0.2);
+    handle.rotation.x = 0.55;
+    const hammerHead = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.26, 0.26), plateMat);
+    hammerHead.position.set(0.46, 0.78, 0.46);
+    hammerHead.castShadow = true;
+
+    bodyGroup.add(torso, head, shoulderL, shoulderR, eyeL, eyeR, handle, hammerHead);
   } else {
     // Chunky chibi crimson goblin grunt
     const skinMat = registerMat(stdMat(enemy.color, 0.65, 0.0));
@@ -453,11 +912,12 @@ export function createEnemyMesh(enemy) {
 
   // Billboarded micro HP bar
   const hpBarGroup = new THREE.Group();
-  hpBarGroup.position.y = (enemy.type === 'armored' ? 1.2 : 0.98) * enemy.scale;
-  const bg = new THREE.Mesh(
-    geos.hpBg,
-    new THREE.MeshBasicMaterial({ color: 0x1a1e2e, side: THREE.DoubleSide })
-  );
+  const barY = enemy.isBoss ? 1.38 : enemy.type === 'armored' ? 1.2 : enemy.type === 'healer' ? 1.12 : 0.98;
+  hpBarGroup.position.y = barY * enemy.scale;
+  if (enemy.isBoss) {
+    hpBarGroup.scale.set(1.5, 1.35, 1);
+  }
+  const bg = new THREE.Mesh(geos.hpBg, geos.hpBgMat);
   const hpFill = new THREE.Mesh(
     geos.hpFill,
     new THREE.MeshBasicMaterial({ color: 0x45f086, side: THREE.DoubleSide })

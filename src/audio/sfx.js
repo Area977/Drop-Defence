@@ -77,4 +77,29 @@ export const sfx = {
   rotate() {
     playTone(380, 470, 0.045, 'sine', 0.07);
   },
+  upgrade() {
+    playTone(440, 587, 0.09, 'triangle', 0.13);
+    setTimeout(() => playTone(587, 880, 0.14, 'sine', 0.12), 65);
+  },
+  sell() {
+    playTone(520, 320, 0.09, 'triangle', 0.11);
+    setTimeout(() => playTone(660, 780, 0.08, 'sine', 0.09), 50);
+  },
+  runeSocket() {
+    playTone(560, 840, 0.11, 'sine', 0.13);
+    setTimeout(() => playTone(840, 1080, 0.14, 'triangle', 0.09), 60);
+  },
+  rewardPick() {
+    playTone(392, 523, 0.1, 'triangle', 0.13);
+    setTimeout(() => playTone(523, 659, 0.1, 'triangle', 0.13), 70);
+    setTimeout(() => playTone(659, 784, 0.22, 'sine', 0.14), 140);
+  },
+  mortarBoom() {
+    playTone(110, 38, 0.26, 'sawtooth', 0.18);
+    playTone(72, 28, 0.3, 'triangle', 0.2);
+  },
+  bossAlert() {
+    playTone(146, 110, 0.26, 'sawtooth', 0.16);
+    setTimeout(() => playTone(130, 98, 0.36, 'sawtooth', 0.17), 220);
+  },
 };
