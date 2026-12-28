@@ -1,5 +1,8 @@
 # ChangeLog — Drop Defence
 
+- **M2 Difficulty Tuning: Higher Wave Counts & Multi-Stat Per-Wave Enemy Scaling (`feat/v3-m2-towers-waves-runes`)** — *Date: 2026-12-29 | Time: 00:24:10 +08:00*
+  Raised enemy wave counts across all 12 waves (`16–50` → `24–80+` spawns before slime splits, over `110+` effective late-wave kills), tightened spawn spacing, calibrated bounties to prevent gold inflation, and introduced `computeEnemyWaveStats` in `src/core/sim.js` applying multi-stat per-wave scaling: **HP `×1.19/波`**, **Speed `+2.2%/波` (cap `1.25×`)**, and **Armor scaling** (armored/boss up to `0.62`, unarmored gaining light plating up to `0.15` from Wave 6+). Verified `0 errors / 0 warnings` via live `td_curve_check.py --strict` (Wave 12 pressure `0.94`), expanded `tests/core.test.mjs` to 23 passing assertions, and updated `docs/GDD.md`. — *by Antigravity*
+
 - **Fix: Forbid New Tower Placement During Combat (`feat/v3-m2-towers-waves-runes`)** — *Date: 2026-12-29 | Time: 00:05:41 +08:00*
   Enforced strict Prep vs Combat phase separation so new towers (1×1 and 2×2 `mortar`) can only be built during `prep` (`canPlaceTower` / `placeTower` in `src/core/sim.js`, drag guard in `src/main.js`, and collapsed/disabled tower tray during `combat` in `src/ui/hud.js`), while still allowing players to click and upgrade already-built towers with gold during `combat`. Added Test #22 in `tests/core.test.mjs` (22 passing assertions) and updated `docs/GDD.md` (`D-011`). — *by Antigravity*
 

@@ -11,7 +11,7 @@ Players act as royal fortress architects defending a sunlit **Medieval Castle Ke
 | Genre and camera | Roguelite maze-building TD; **free 360° horizontal 2.5D orbit + adjustable 45°–55° pitch** (default North `0°` / **`55°` pitch**, smooth `1.35s` mechanical reset after defense ends) ⇄ **fixed North-up top-down view** (`V`) |
 | Audience | Casual to core strategy, spatial puzzle, and roguelite TD players |
 | Platforms and input | Desktop browser (drag-rotate/tilt, wheel pitch, `Q`/`E`, `W`/`S`, `V`, `R`, `T`, `Space`) and mobile touch (drag-rotate/tilt, tap-to-preview + Confirm button) |
-| Session | 12 waves (`1.16×` HP growth, Wave 6 Elite Mini-Boss, Wave 12 Final Boss, next-wave preview), 1×/2× combat speed toggle (prep countdown stays real-time, paused during 3-pick-1 rewards), early-call gold bonus |
+| Session | 12 waves (`24–80+` spawns per wave, `1.19×` HP growth + per-wave speed & armor scaling, Wave 6 Elite Mini-Boss, Wave 12 Final Boss, next-wave preview), 1×/2× combat speed toggle (prep countdown stays real-time, paused during 3-pick-1 rewards), early-call gold bonus |
 | Engine | Three.js `0.187.0` WebGL (flat-shaded daytime Low-Poly + `RoomEnvironment` PMREM IBL + GLSL fiber-optic path shader) |
 | Networking | Cloudflare Worker + SQLite Durable Object (`relay/worker.js`) — Host-authoritative co-op in M3 |
 | References | *Fat Princess Adventures* (bright sunlit storybook valley, chunky Castle Keep, chibi silhouettes), *Emberward* (tetromino maze-building, multi-tile towers, runes), *Thronefall* (clean Low-Poly diorama) |
@@ -31,7 +31,7 @@ Players act as royal fortress architects defending a sunlit **Medieval Castle Ke
 | `maze-building` | implemented | M1 | 14×14 solo / 16×18 coop North→South grid, real tree/rock obstacles, zero pedestals, 3-card limit, card burn, 100 s/60 s timer, unique tetromino colors | — |
 | `threejs-diorama` | implemented | M1 | Sunny outdoor *Fat Princess Adventures* Low-Poly valley, Medieval Castle Keep, 360° yaw + `45°–55°` pitch ⇄ North-up top-down, crimson/cyan fiber paths, exact ground-projected tower range circle | — |
 | `towers-and-runes` | implemented | M2 | 5 towers (`arrow`, `frost`, `flame`, `arcane`, 2×2 `mortar`), all unlocked Wave 1, Lv.1–3 upgrades, 70% sell refund, targeting toggle, per-tower 1-slot 4-rune system (`ember`, `sunder`, `chain`, `bounty`) | — |
-| `waves-and-economy` | implemented | M2 | 12-wave curve (`1.16×` HP growth, strict curve-checked), 5 regular enemies + `slimelet` split + Wave 6 Elite Mini-Boss + Wave 12 Final Boss, next-wave preview, Boss HP bar, early-call bonus, 3-pick-1 reward after every wave | — |
+| `waves-and-economy` | implemented | M2 | 12-wave curve (`24–80+` spawns, `1.19×` HP + speed/armor scaling, strict curve-checked), 5 regular enemies + `slimelet` split + Wave 6 Elite Mini-Boss + Wave 12 Final Boss, next-wave preview, Boss HP bar, early-call bonus, 3-pick-1 reward after every wave | — |
 | `coop-sync` | designed | M3 | Host-authoritative DO WebSocket co-op, alternating block turns, ghost previews, 60 s prep, `full_sync` reconnect | — |
 | `polish-and-mobile` | idea | M4 | Dual-mode touch UX, VFX/audio polish, perf budget | — |
 | `poison-bridge-tower` | idea | later | 1×3 cross-corridor poison bridge tower | — |

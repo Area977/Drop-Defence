@@ -22,6 +22,7 @@ import {
   applyDamageToEnemy,
   canPlaceTower,
   clearTool,
+  computeEnemyWaveStats,
   computeTowerStats,
   createGameState,
   cycleTowerTargeting,
@@ -129,15 +130,15 @@ import {
 
 // 5. Wave counts & accurate remaining/total enemy counter
 {
-  assert.equal(getWaveTotalEnemies(WAVES[0]), 16, 'Wave 1 should have 16 enemies');
-  assert.equal(getWaveTotalEnemies(WAVES[1]), 24, 'Wave 2 should have 24 enemies');
+  assert.equal(getWaveTotalEnemies(WAVES[0]), 24, 'Wave 1 should have 24 enemies');
+  assert.equal(getWaveTotalEnemies(WAVES[1]), 34, 'Wave 2 should have 34 enemies');
   assert.equal(M1_WAVES, WAVES, 'M1_WAVES alias should point to WAVES');
 
   const state = createGameState({ preset: 'solo', seed: 44 });
-  assert.deepEqual(getWaveEnemyCounts(state), { remaining: 16, total: 16 });
+  assert.deepEqual(getWaveEnemyCounts(state), { remaining: 24, total: 24 });
   const started = startNextWave(state);
-  assert.equal(started.totalEnemies, 16);
-  assert.deepEqual(getWaveEnemyCounts(state), { remaining: 16, total: 16 });
+  assert.equal(started.totalEnemies, 24);
+  assert.deepEqual(getWaveEnemyCounts(state), { remaining: 24, total: 24 });
 
   for (let i = 0; i < 60; i++) {
     stepSimulation(state, 1 / 60);
@@ -145,7 +146,7 @@ import {
   }
   assert.ok(state.enemies.length > 0);
   state.enemies.shift();
-  assert.deepEqual(getWaveEnemyCounts(state), { remaining: 15, total: 16 });
+  assert.deepEqual(getWaveEnemyCounts(state), { remaining: 23, total: 24 });
   console.log('PASS: monster counts & accurate remaining/total tracking');
 }
 
@@ -347,7 +348,7 @@ import {
   assert.equal(state.phase, 'prep');
   assert.ok(state.hand.length >= 3, 'Picking reward transitions to Wave 2 prep with fresh hand');
   assert.equal(state.prepTimeRemaining, PREP_TIMER_SOLO_SEC);
-  assert.deepEqual(getWaveEnemyCounts(state), { remaining: 24, total: 24 });
+  assert.deepEqual(getWaveEnemyCounts(state), { remaining: 34, total: 34 });
   console.log(`PASS: targeting 'first' & Wave 1 clear -> reward(3 choices, rune guaranteed) -> Wave 2 prep (gold=${state.gold})`);
 }
 
@@ -624,6 +625,29 @@ import {
   assert.equal(upgraded.ok, true, 'Must still allow upgrading already-built towers during combat');
   assert.equal(built.tower.level, 2);
   console.log('PASS: combat forbids new tower placement while permitting upgrades of existing towers');
+}
+
+// 23. Multi-stat per-wave enemy scaling (HP, speed & armor all climb from Wave 1 -> Wave 12)
+{
+  const g1 = computeEnemyWaveStats('grunt', 0);
+  const g12 = computeEnemyWaveStats('grunt', 11);
+  assert.ok(g12.maxHp > g1.maxHp * 6, `Wave 12 grunt HP must exceed 6x Wave 1 (${g12.maxHp} vs ${g1.maxHp})`);
+  assert.ok(g12.speed > g1.speed * 1.2, `Wave 12 grunt speed must exceed 1.2x Wave 1 (${g12.speed} vs ${g1.speed})`);
+  assert.ok(g12.armor > g1.armor && g12.armor <= 0.15, `Wave 12 grunt should gain capped light armor (${g12.armor})`);
+
+  const a1 = computeEnemyWaveStats('armored', 0);
+  const a12 = computeEnemyWaveStats('armored', 11);
+  assert.ok(a12.maxHp > a1.maxHp * 6);
+  assert.ok(a12.speed > a1.speed * 1.2);
+  assert.ok(a12.armor > a1.armor && a12.armor <= 0.62, `Wave 12 armored should gain capped armor (${a12.armor})`);
+
+  const state = createGameState({ preset: 'solo', seed: 199 });
+  state.waveIndex = 11;
+  const spawned = spawnEnemyAt(state, 'armored', 0);
+  assert.equal(spawned.maxHp, a12.maxHp);
+  assert.equal(spawned.speed, a12.speed);
+  assert.equal(spawned.armor, a12.armor);
+  console.log(`PASS: multi-stat enemy scaling (grunt W1 ${g1.maxHp}hp/${g1.speed}spd/${g1.armor}arm -> W12 ${g12.maxHp}hp/${g12.speed}spd/${g12.armor}arm)`);
 }
 
 console.log('ALL CORE TESTS PASSED');

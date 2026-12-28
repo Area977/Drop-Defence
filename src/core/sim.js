@@ -16,7 +16,9 @@ import {
   TOWER_LEVEL_STATS,
   TOWERS,
   UPGRADE_COST_MULT,
+  WAVE_ARMOR_GROWTH,
   WAVE_HP_GROWTH,
+  WAVE_SPEED_GROWTH,
   WAVES,
   rotateOffsets,
 } from './constants.js';
@@ -798,6 +800,24 @@ export function computeRemainingPathDist(enemy) {
   return dist;
 }
 
+export function computeEnemyWaveStats(type, waveIndex = 0) {
+  const def = ENEMIES[type];
+  if (!def) return { maxHp: 1, speed: 1, armor: 0 };
+  const idx = Math.max(0, waveIndex);
+  const hpMult = Math.pow(WAVE_HP_GROWTH, idx);
+  const speedMult = Math.min(1.25, 1 + idx * WAVE_SPEED_GROWTH);
+  const baseArmor = def.armor || 0;
+  const armor =
+    baseArmor > 0
+      ? Math.min(0.62, baseArmor + Math.max(0, idx - 1) * WAVE_ARMOR_GROWTH)
+      : Math.min(0.15, Math.max(0, idx - 4) * 0.015);
+  return {
+    maxHp: Math.max(1, Math.round(def.hp * hpMult)),
+    speed: Math.round(def.speed * speedMult * 1000) / 1000,
+    armor: Math.round(armor * 1000) / 1000,
+  };
+}
+
 export function spawnEnemyAt(state, type, spawnIndex = null, overridePos = null) {
   const def = ENEMIES[type];
   if (!def) return null;
@@ -826,8 +846,7 @@ export function spawnEnemyAt(state, type, spawnIndex = null, overridePos = null)
       : 0;
   }
 
-  const hpMult = Math.pow(WAVE_HP_GROWTH, state.waveIndex);
-  const maxHp = Math.max(1, Math.round(def.hp * hpMult));
+  const { maxHp, speed, armor } = computeEnemyWaveStats(type, state.waveIndex);
 
   const enemy = {
     id: state.nextEntityId++,
@@ -839,8 +858,8 @@ export function spawnEnemyAt(state, type, spawnIndex = null, overridePos = null)
     heading,
     hp: maxHp,
     maxHp,
-    speed: def.speed,
-    armor: def.armor || 0,
+    speed,
+    armor,
     bounty: def.bounty,
     coreDamage: def.coreDamage,
     color: def.color,
