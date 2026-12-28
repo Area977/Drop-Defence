@@ -1,6 +1,8 @@
 // Drop Defence v3.0 — Headless deterministic core simulation (M2 Towers, Runes, 12 Waves)
 import {
   CELL,
+  COOP_BOUNTY_SHARE,
+  COOP_CLEAR_BONUS_SHARE,
   ENEMIES,
   MAP_PRESETS,
   MAX_TOWER_LEVEL,
@@ -118,6 +120,55 @@ export function drawPrepHand(state, count = PREP_CARDS_PER_ROUND) {
   return cards;
 }
 
+function createPlayerSlot(index, startingGold) {
+  return {
+    index,
+    gold: startingGold,
+    runeInventory: [],
+    pendingRewards: [],
+    acquiredRewards: [],
+    modifiers: {
+      damageMult: 1,
+      fireRateMult: 1,
+      rangeBonus: 0,
+      splashMult: 1,
+      slowBonus: 0,
+      slowDurationBonus: 0,
+    },
+    ready: false,
+  };
+}
+
+export function getPlayer(state, playerIndex = state.localPlayerIndex || 0) {
+  if (state.mode !== 'coop' || !Array.isArray(state.players)) {
+    return state;
+  }
+  return state.players[playerIndex === 1 ? 1 : 0] || state.players[0];
+}
+
+export function syncLocalPlayerView(state, localPlayerIndex = state.localPlayerIndex || 0) {
+  if (state.mode !== 'coop' || !Array.isArray(state.players)) return;
+  const idx = localPlayerIndex === 1 ? 1 : 0;
+  state.localPlayerIndex = idx;
+  const p = state.players[idx];
+  state.gold = p.gold;
+  state.runeInventory = p.runeInventory;
+  state.pendingRewards = p.pendingRewards;
+  state.acquiredRewards = p.acquiredRewards;
+  state.modifiers = p.modifiers;
+}
+
+export function setPlayerReady(state, playerIndex, ready) {
+  if (state.mode !== 'coop' || !Array.isArray(state.players)) {
+    return { ok: false, bothReady: false };
+  }
+  const p = getPlayer(state, playerIndex);
+  p.ready = !!ready;
+  const bothReady = !!state.players[0].ready && !!state.players[1].ready;
+  state.events.push({ type: 'player_ready_changed', playerIndex: p.index, ready: p.ready });
+  return { ok: true, ready: p.ready, bothReady };
+}
+
 export function createGameState({ preset = 'solo', mode = null, seed = 20261226 } = {}) {
   const cfg = MAP_PRESETS[preset] || MAP_PRESETS.solo;
   const effectiveMode = mode || (preset === 'coop' ? 'coop' : 'solo');
@@ -160,6 +211,7 @@ export function createGameState({ preset = 'solo', mode = null, seed = 20261226 
     cols,
     rows,
     grid,
+    wallShapeMap: {},
     obstacles: obstacles.map((o) => ({ ...o })),
     obstacleKindGrid,
     towerGrid,
@@ -185,6 +237,8 @@ export function createGameState({ preset = 'solo', mode = null, seed = 20261226 
     blocksPlacedThisRound: 0,
     nextRoundExtraBlocks: 0,
     coopBlockTurnIndex: 0,
+    localPlayerIndex: 0,
+    players: [createPlayerSlot(0, startingGold), createPlayerSlot(1, startingGold)],
 
     hand: [],
     nextCardUid: 1,
@@ -217,6 +271,7 @@ export function createGameState({ preset = 'solo', mode = null, seed = 20261226 
   };
 
   drawPrepHand(state, PREP_CARDS_PER_ROUND);
+  syncLocalPlayerView(state, 0);
   return state;
 }
 
@@ -304,7 +359,12 @@ export function setSelectedTowerType(state, towerType, { toggle = false } = {}) 
   }
 }
 
-export function placeSelectedBlock(state, anchorCol, anchorRow) {
+export function placeSelectedBlock(
+  state,
+  anchorCol,
+  anchorRow,
+  { playerIndex = null, handIndex = null, rotation = null, enforceTurn = false } = {}
+) {
   if (state.phase === 'victory' || state.phase === 'defeat') {
     return { ok: false, reason: '遊戲已結束' };
   }
@@ -317,15 +377,46 @@ export function placeSelectedBlock(state, anchorCol, anchorRow) {
   if (state.hand.length === 0) {
     return { ok: false, reason: '本回合 3 件方塊已用完' };
   }
+  if (
+    enforceTurn &&
+    state.mode === 'coop' &&
+    playerIndex !== null &&
+    playerIndex !== state.coopBlockTurnIndex
+  ) {
+    return { ok: false, reason: '輪到隊友放置石牆！' };
+  }
+
+  const prevHandIdx = state.selectedHandIndex;
+  const prevRot = state.rotation;
+  const useHandIdx =
+    typeof handIndex === 'number' && handIndex >= 0 && handIndex < state.hand.length
+      ? handIndex
+      : state.selectedHandIndex;
+  state.selectedHandIndex = useHandIdx;
+  if (typeof rotation === 'number') {
+    state.rotation = ((rotation % 4) + 4) % 4;
+  }
 
   const card = getSelectedCard(state);
-  if (!card) return { ok: false, reason: '本回合 3 件方塊已用完' };
+  if (!card) {
+    state.selectedHandIndex = prevHandIdx;
+    state.rotation = prevRot;
+    return { ok: false, reason: '本回合 3 件方塊已用完' };
+  }
 
   const preview = previewSelectedBlock(state, anchorCol, anchorRow);
-  if (!preview.ok) return preview;
+  if (!preview.ok) {
+    if (handIndex !== null) state.selectedHandIndex = prevHandIdx;
+    if (rotation !== null) state.rotation = prevRot;
+    return preview;
+  }
 
+  const placedShapeId = card.shapeId;
+  if (!state.wallShapeMap) state.wallShapeMap = {};
   for (const c of preview.cells) {
-    state.grid[cellIndex(c.col, c.row, state.cols)] = CELL.WALL;
+    const idx = cellIndex(c.col, c.row, state.cols);
+    state.grid[idx] = CELL.WALL;
+    state.wallShapeMap[idx] = placedShapeId;
   }
 
   state.distanceField = preview.distanceField;
@@ -345,13 +436,13 @@ export function placeSelectedBlock(state, anchorCol, anchorRow) {
   }
 
   // Consume card without refilling (strictly per-round limit)
-  const placedShapeId = card.shapeId;
   state.hand.splice(state.selectedHandIndex, 1);
   state.blocksPlacedThisRound += 1;
   if (state.mode === 'coop') {
     state.coopBlockTurnIndex = 1 - state.coopBlockTurnIndex;
   }
   state.selectedHandIndex = Math.min(state.selectedHandIndex, Math.max(0, state.hand.length - 1));
+  if (rotation !== null) state.rotation = prevRot;
   if (state.hand.length === 0) {
     state.tool = 'none';
   }
@@ -363,6 +454,7 @@ export function placeSelectedBlock(state, anchorCol, anchorRow) {
     delta: preview.delta,
     color: preview.color,
     remaining: state.hand.length,
+    playerIndex: playerIndex ?? state.localPlayerIndex ?? 0,
   });
 
   return {
@@ -409,7 +501,8 @@ export function computeTowerStats(state, tower) {
 
   const levelIdx = Math.max(0, Math.min(MAX_TOWER_LEVEL - 1, (tower.level || 1) - 1));
   const lvlStats = TOWER_LEVEL_STATS[levelIdx];
-  const mods = state?.modifiers || {
+  const ownerPlayer = state ? getPlayer(state, tower.ownerIndex ?? state.localPlayerIndex ?? 0) : null;
+  const mods = ownerPlayer?.modifiers || state?.modifiers || {
     damageMult: 1,
     fireRateMult: 1,
     rangeBonus: 0,
@@ -508,7 +601,7 @@ export function getTowerAtCell(state, col, row) {
   return state.towers.find((t) => t.id === id) || null;
 }
 
-export function canPlaceTower(state, col, row, towerType = 'arrow') {
+export function canPlaceTower(state, col, row, towerType = 'arrow', { playerIndex = null } = {}) {
   const def = TOWERS[towerType];
   if (!def) return { ok: false, reason: '未知防禦塔', cells: [], centerX: col, centerZ: row };
 
@@ -567,7 +660,9 @@ export function canPlaceTower(state, col, row, towerType = 'arrow') {
     }
   }
 
-  if (state.gold < def.cost) {
+  const pIdx = playerIndex ?? state.localPlayerIndex ?? 0;
+  const player = getPlayer(state, pIdx);
+  if (player.gold < def.cost) {
     return {
       ok: false,
       reason: `金幣不足（需 ${def.cost}g）`,
@@ -581,22 +676,25 @@ export function canPlaceTower(state, col, row, towerType = 'arrow') {
   return { ok: true, reason: '', def, cells, centerX, centerZ };
 }
 
-export function placeTower(state, col, row, towerType = 'arrow') {
+export function placeTower(state, col, row, towerType = 'arrow', { playerIndex = null } = {}) {
   if (state.phase === 'victory' || state.phase === 'defeat') {
     return { ok: false, reason: '遊戲已結束' };
   }
   if (state.phase === 'reward') {
     return { ok: false, reason: '請先選擇波次獎勵' };
   }
-  const check = canPlaceTower(state, col, row, towerType);
+  const pIdx = playerIndex ?? state.localPlayerIndex ?? 0;
+  const check = canPlaceTower(state, col, row, towerType, { playerIndex: pIdx });
   if (!check.ok) return check;
 
   const { def, cells, centerX, centerZ } = check;
   const footprint = def.footprint || 1;
+  const player = getPlayer(state, pIdx);
 
   const tower = {
     id: state.nextEntityId++,
     type: def.id,
+    ownerIndex: pIdx,
     col,
     row,
     footprint,
@@ -619,7 +717,8 @@ export function placeTower(state, col, row, towerType = 'arrow') {
 
   syncTowerCachedStats(state, tower);
 
-  state.gold -= def.cost;
+  player.gold -= def.cost;
+  syncLocalPlayerView(state);
   for (const c of cells) {
     state.towerGrid[cellIndex(c.col, c.row, state.cols)] = tower.id;
   }
@@ -628,22 +727,28 @@ export function placeTower(state, col, row, towerType = 'arrow') {
   return { ok: true, tower };
 }
 
-export function upgradeTower(state, towerId) {
+export function upgradeTower(state, towerId, { playerIndex = null } = {}) {
   if (state.phase === 'victory' || state.phase === 'defeat') {
     return { ok: false, reason: '遊戲已結束' };
   }
   const tower = state.towers.find((t) => t.id === towerId);
   if (!tower) return { ok: false, reason: '找不到指定防禦塔' };
+  const pIdx = playerIndex ?? state.localPlayerIndex ?? 0;
+  if (state.mode === 'coop' && (tower.ownerIndex ?? 0) !== pIdx) {
+    return { ok: false, reason: '只能操作自己建造的防禦塔' };
+  }
   if (tower.level >= MAX_TOWER_LEVEL) {
     return { ok: false, reason: '已達最高等級（Lv.3）' };
   }
+  const player = getPlayer(state, pIdx);
   const stats = computeTowerStats(state, tower);
   const cost = stats.upgradeCost;
-  if (cost === null || state.gold < cost) {
+  if (cost === null || player.gold < cost) {
     return { ok: false, reason: `金幣不足（需 ${cost}g）` };
   }
 
-  state.gold -= cost;
+  player.gold -= cost;
+  syncLocalPlayerView(state);
   tower.level += 1;
   tower.totalInvested += cost;
   syncTowerCachedStats(state, tower);
@@ -651,10 +756,15 @@ export function upgradeTower(state, towerId) {
   return { ok: true, tower, cost };
 }
 
-export function sellTower(state, towerId) {
+export function sellTower(state, towerId, { playerIndex = null } = {}) {
   const idx = state.towers.findIndex((t) => t.id === towerId);
   if (idx === -1) return { ok: false, reason: '找不到指定防禦塔' };
   const tower = state.towers[idx];
+  const pIdx = playerIndex ?? state.localPlayerIndex ?? 0;
+  if (state.mode === 'coop' && (tower.ownerIndex ?? 0) !== pIdx) {
+    return { ok: false, reason: '只能操作自己建造的防禦塔' };
+  }
+  const player = getPlayer(state, pIdx);
   const refund = Math.round(tower.totalInvested * SELL_REFUND_RATE);
 
   const cells = tower.cells || getTowerFootprintCells(tower.col, tower.row, tower.footprint || 1);
@@ -665,12 +775,13 @@ export function sellTower(state, towerId) {
   let returnedRune = null;
   if (tower.rune) {
     returnedRune = tower.rune;
-    state.runeInventory.push(returnedRune);
+    player.runeInventory.push(returnedRune);
     tower.rune = null;
   }
 
   state.towers.splice(idx, 1);
-  state.gold += refund;
+  player.gold += refund;
+  syncLocalPlayerView(state);
   if (state.selectedTowerId === towerId) {
     state.selectedTowerId = null;
   }
@@ -688,9 +799,13 @@ export function sellTower(state, towerId) {
   return { ok: true, refund, returnedRune };
 }
 
-export function cycleTowerTargeting(state, towerId, mode = null) {
+export function cycleTowerTargeting(state, towerId, mode = null, { playerIndex = null } = {}) {
   const tower = state.towers.find((t) => t.id === towerId);
   if (!tower) return { ok: false, reason: '找不到指定防禦塔' };
+  const pIdx = playerIndex ?? state.localPlayerIndex ?? 0;
+  if (state.mode === 'coop' && (tower.ownerIndex ?? 0) !== pIdx) {
+    return { ok: false, reason: '只能操作自己建造的防禦塔' };
+  }
   if (mode && TARGETING_MODES.includes(mode)) {
     tower.targeting = mode;
   } else {
@@ -701,39 +816,54 @@ export function cycleTowerTargeting(state, towerId, mode = null) {
   return { ok: true, targeting: tower.targeting };
 }
 
-export function grantRune(state, runeId) {
+export function grantRune(state, runeId, { playerIndex = null } = {}) {
   if (!RUNES[runeId]) return null;
   const rune = {
     uid: state.nextRuneUid++,
     runeId,
   };
-  state.runeInventory.push(rune);
+  const pIdx = playerIndex ?? state.localPlayerIndex ?? 0;
+  const player = getPlayer(state, pIdx);
+  player.runeInventory.push(rune);
+  syncLocalPlayerView(state);
   return rune;
 }
 
-export function socketRune(state, towerId, runeUid) {
+export function socketRune(state, towerId, runeUid, { playerIndex = null } = {}) {
   const tower = state.towers.find((t) => t.id === towerId);
   if (!tower) return { ok: false, reason: '找不到指定防禦塔' };
-  const invIdx = state.runeInventory.findIndex((r) => r.uid === runeUid);
+  const pIdx = playerIndex ?? state.localPlayerIndex ?? 0;
+  if (state.mode === 'coop' && (tower.ownerIndex ?? 0) !== pIdx) {
+    return { ok: false, reason: '只能操作自己建造的防禦塔' };
+  }
+  const player = getPlayer(state, pIdx);
+  const invIdx = player.runeInventory.findIndex((r) => r.uid === runeUid);
   if (invIdx === -1) return { ok: false, reason: '背包中找不到該符文' };
 
-  const newRune = state.runeInventory.splice(invIdx, 1)[0];
+  const newRune = player.runeInventory.splice(invIdx, 1)[0];
   if (tower.rune) {
-    state.runeInventory.push(tower.rune);
+    player.runeInventory.push(tower.rune);
   }
   tower.rune = newRune;
+  syncLocalPlayerView(state);
   syncTowerCachedStats(state, tower);
   state.events.push({ type: 'tower_rune_changed', tower });
   return { ok: true, tower, rune: newRune };
 }
 
-export function unsocketRune(state, towerId) {
+export function unsocketRune(state, towerId, { playerIndex = null } = {}) {
   const tower = state.towers.find((t) => t.id === towerId);
   if (!tower) return { ok: false, reason: '找不到指定防禦塔' };
+  const pIdx = playerIndex ?? state.localPlayerIndex ?? 0;
+  if (state.mode === 'coop' && (tower.ownerIndex ?? 0) !== pIdx) {
+    return { ok: false, reason: '只能操作自己建造的防禦塔' };
+  }
   if (!tower.rune) return { ok: false, reason: '該防禦塔尚未鑲嵌符文' };
+  const player = getPlayer(state, pIdx);
   const removed = tower.rune;
   tower.rune = null;
-  state.runeInventory.push(removed);
+  player.runeInventory.push(removed);
+  syncLocalPlayerView(state);
   syncTowerCachedStats(state, tower);
   state.events.push({ type: 'tower_rune_changed', tower });
   return { ok: true, tower, rune: removed };
@@ -746,7 +876,17 @@ export function startNextWave(state, { isTimeout = false } = {}) {
   let earlyBonus = 0;
   if (!isTimeout && state.waveIndex >= 1 && state.prepTimeRemaining > 0) {
     earlyBonus = Math.min(15, Math.floor(state.prepTimeRemaining / 10) * 2);
-    state.gold += earlyBonus;
+    if (state.mode === 'coop' && Array.isArray(state.players)) {
+      state.players[0].gold += earlyBonus;
+      state.players[1].gold += earlyBonus;
+      syncLocalPlayerView(state);
+    } else {
+      state.gold += earlyBonus;
+    }
+  }
+  if (state.mode === 'coop' && Array.isArray(state.players)) {
+    state.players[0].ready = false;
+    state.players[1].ready = false;
   }
 
   // Destroy any unused block cards from this prep round
@@ -928,7 +1068,14 @@ function handleEnemyKilled(state, target) {
   const bonusBounty =
     target.bountyBrandTimer > 0 ? Math.max(2, Math.round(target.bounty * 0.3)) : 0;
   const totalBounty = target.bounty + bonusBounty;
-  state.gold += totalBounty;
+  if (state.mode === 'coop' && Array.isArray(state.players)) {
+    const share = Math.max(1, Math.round(totalBounty * COOP_BOUNTY_SHARE));
+    state.players[0].gold += share;
+    state.players[1].gold += share;
+    syncLocalPlayerView(state);
+  } else {
+    state.gold += totalBounty;
+  }
 
   state.events.push({
     type: 'enemy_killed',
@@ -1042,39 +1189,52 @@ export function generateRewardChoices(state) {
   return picked;
 }
 
-export function pickReward(state, choiceIndex) {
+export function pickReward(state, choiceIndex, { playerIndex = null } = {}) {
   if (state.phase !== 'reward') {
     return { ok: false, reason: '目前沒有可選獎勵' };
   }
-  const choice = state.pendingRewards[choiceIndex];
+  const pIdx = playerIndex ?? state.localPlayerIndex ?? 0;
+  const player = getPlayer(state, pIdx);
+  const choice = player.pendingRewards[choiceIndex];
   if (!choice) {
     return { ok: false, reason: '無效的獎勵選項' };
   }
 
   if (choice.kind === 'rune') {
-    grantRune(state, choice.runeId);
+    grantRune(state, choice.runeId, { playerIndex: pIdx });
   } else if (choice.kind === 'buff') {
     if (choice.stat === 'damageMult' || choice.stat === 'fireRateMult' || choice.stat === 'splashMult') {
-      state.modifiers[choice.stat] = Math.round((state.modifiers[choice.stat] + choice.amount) * 100) / 100;
+      player.modifiers[choice.stat] = Math.round((player.modifiers[choice.stat] + choice.amount) * 100) / 100;
     } else if (choice.stat === 'rangeBonus' || choice.stat === 'slowBonus') {
-      state.modifiers[choice.stat] = Math.round((state.modifiers[choice.stat] + choice.amount) * 100) / 100;
+      player.modifiers[choice.stat] = Math.round((player.modifiers[choice.stat] + choice.amount) * 100) / 100;
       if (choice.durationAmount) {
-        state.modifiers.slowDurationBonus =
-          Math.round((state.modifiers.slowDurationBonus + choice.durationAmount) * 100) / 100;
+        player.modifiers.slowDurationBonus =
+          Math.round((player.modifiers.slowDurationBonus + choice.durationAmount) * 100) / 100;
       }
     }
     syncAllTowerStats(state);
   } else if (choice.kind === 'gold') {
-    state.gold += choice.amount;
+    player.gold += choice.amount;
   } else if (choice.kind === 'heal') {
     state.coreHp = Math.min(state.maxCoreHp, state.coreHp + choice.amount);
   } else if (choice.kind === 'block_bonus') {
     state.nextRoundExtraBlocks += choice.blocks || 1;
-    state.gold += choice.gold || 0;
+    player.gold += choice.gold || 0;
   }
 
-  state.acquiredRewards.push(choice);
-  state.pendingRewards = [];
+  player.acquiredRewards.push(choice);
+  player.pendingRewards = [];
+  syncLocalPlayerView(state);
+
+  state.events.push({ type: 'reward_picked', playerIndex: pIdx, reward: choice });
+
+  const waitingOther =
+    state.mode === 'coop' &&
+    Array.isArray(state.players) &&
+    (state.players[0].pendingRewards.length > 0 || state.players[1].pendingRewards.length > 0);
+  if (waitingOther) {
+    return { ok: true, reward: choice, waitingPeer: true };
+  }
 
   state.phase = 'prep';
   const drawCount = PREP_CARDS_PER_ROUND + state.nextRoundExtraBlocks;
@@ -1083,15 +1243,18 @@ export function pickReward(state, choiceIndex) {
   state.waveTotalEnemies = getWaveTotalEnemies(state.waves[state.waveIndex]);
   state.prepTimeRemaining = state.prepTimeLimit;
   state.tool = 'none';
+  if (state.mode === 'coop' && Array.isArray(state.players)) {
+    state.players[0].ready = false;
+    state.players[1].ready = false;
+  }
 
-  state.events.push({ type: 'reward_picked', reward: choice });
   state.events.push({
     type: 'prep_started',
     wave: state.waveIndex + 1,
     cards: state.hand.length,
     timer: state.prepTimeRemaining,
   });
-  return { ok: true, reward: choice };
+  return { ok: true, reward: choice, waitingPeer: false };
 }
 
 /**
@@ -1415,22 +1578,238 @@ export function stepSimulation(state, rawDt) {
   // 6. Check wave clear -> 3-pick-1 Reward (Waves 1..11) or Victory (after Wave 12)
   if (state.phase === 'combat' && state.spawnQueue.length === 0 && state.enemies.length === 0) {
     const wave = state.waves[state.waveIndex];
-    state.gold += wave.clearBonus;
-    state.events.push({ type: 'wave_cleared', wave: state.waveIndex + 1, bonus: wave.clearBonus });
+    const clearBonus =
+      state.mode === 'coop'
+        ? Math.round(wave.clearBonus * COOP_CLEAR_BONUS_SHARE)
+        : wave.clearBonus;
+    if (state.mode === 'coop' && Array.isArray(state.players)) {
+      state.players[0].gold += clearBonus;
+      state.players[1].gold += clearBonus;
+      syncLocalPlayerView(state);
+    } else {
+      state.gold += clearBonus;
+    }
+    state.events.push({ type: 'wave_cleared', wave: state.waveIndex + 1, bonus: clearBonus });
     state.waveIndex += 1;
     if (state.waveIndex >= state.waves.length) {
       state.phase = 'victory';
       state.events.push({ type: 'victory' });
     } else {
       state.phase = 'reward';
-      state.pendingRewards = generateRewardChoices(state);
-      state.events.push({
-        type: 'reward_offered',
-        choices: state.pendingRewards,
-        clearedWave: state.waveIndex,
-      });
+      if (state.mode === 'coop' && Array.isArray(state.players)) {
+        state.players[0].pendingRewards = generateRewardChoices(state);
+        state.players[1].pendingRewards = generateRewardChoices(state);
+        syncLocalPlayerView(state);
+        state.events.push({
+          type: 'reward_offered',
+          choices: state.players[state.localPlayerIndex || 0].pendingRewards,
+          clearedWave: state.waveIndex,
+        });
+      } else {
+        state.pendingRewards = generateRewardChoices(state);
+        state.events.push({
+          type: 'reward_offered',
+          choices: state.pendingRewards,
+          clearedWave: state.waveIndex,
+        });
+      }
     }
   }
+}
+
+export function exportCoopSnapshot(state, { full = false } = {}) {
+  const compactEnemies = state.enemies.map((e) => ({
+    id: e.id,
+    type: e.type,
+    name: e.name,
+    icon: e.icon,
+    x: Math.round(e.x * 100) / 100,
+    z: Math.round(e.z * 100) / 100,
+    heading: Math.round((e.heading || 0) * 100) / 100,
+    hp: Math.round(e.hp * 10) / 10,
+    maxHp: e.maxHp,
+    color: e.color,
+    scale: e.scale,
+    isBoss: !!e.isBoss,
+    travelled: Math.round((e.travelled || 0) * 100) / 100,
+    hitFlash: e.hitFlash > 0 ? 0.14 : 0,
+    slowTimer: e.slowTimer > 0 ? 1 : 0,
+    burnTimer: e.burnTimer > 0 ? 1 : 0,
+  }));
+
+  const compactProjectiles = state.projectiles.map((p) => ({
+    id: p.id,
+    towerType: p.towerType,
+    x: Math.round(p.x * 100) / 100,
+    y: Math.round(p.y * 100) / 100,
+    z: Math.round(p.z * 100) / 100,
+  }));
+
+  if (!full) {
+    return {
+      full: false,
+      phase: state.phase,
+      waveIndex: state.waveIndex,
+      waveTotalEnemies: state.waveTotalEnemies,
+      spawnQueueLen: state.spawnQueue.length,
+      coreHp: state.coreHp,
+      speed: state.speed,
+      prepTimeRemaining: Math.round(state.prepTimeRemaining * 10) / 10,
+      coopBlockTurnIndex: state.coopBlockTurnIndex,
+      playersGold: state.players ? [state.players[0].gold, state.players[1].gold] : [state.gold, state.gold],
+      playersReady: state.players ? [!!state.players[0].ready, !!state.players[1].ready] : [false, false],
+      enemies: compactEnemies,
+      projectiles: compactProjectiles,
+      towerAngles: state.towers.map((t) => [
+        t.id,
+        Math.round((t.angle || 0) * 100) / 100,
+        Math.round((t.recoil || 0) * 100) / 100,
+      ]),
+    };
+  }
+
+  return {
+    full: true,
+    cols: state.cols,
+    rows: state.rows,
+    grid: Array.from(state.grid),
+    wallShapeMap: { ...(state.wallShapeMap || {}) },
+    towerGrid: Array.from(state.towerGrid),
+    phase: state.phase,
+    waveIndex: state.waveIndex,
+    waveTotalEnemies: state.waveTotalEnemies,
+    spawnQueueLen: state.spawnQueue.length,
+    coreHp: state.coreHp,
+    maxCoreHp: state.maxCoreHp,
+    speed: state.speed,
+    elapsed: Math.round(state.elapsed * 100) / 100,
+    prepTimeLimit: state.prepTimeLimit,
+    prepTimeRemaining: Math.round(state.prepTimeRemaining * 10) / 10,
+    blocksPerRound: state.blocksPerRound,
+    coopBlockTurnIndex: state.coopBlockTurnIndex,
+    hand: state.hand.map((c) => ({ uid: c.uid, shapeId: c.shapeId })),
+    players: state.players.map((p) => ({
+      index: p.index,
+      gold: p.gold,
+      runeInventory: p.runeInventory.map((r) => ({ uid: r.uid, runeId: r.runeId })),
+      pendingRewards: p.pendingRewards.map((r) => ({ ...r })),
+      acquiredRewards: p.acquiredRewards.map((r) => ({ ...r })),
+      modifiers: { ...p.modifiers },
+      ready: !!p.ready,
+    })),
+    towers: state.towers.map((t) => ({
+      id: t.id,
+      type: t.type,
+      ownerIndex: t.ownerIndex ?? 0,
+      col: t.col,
+      row: t.row,
+      footprint: t.footprint || 1,
+      cells: (t.cells || []).map((c) => ({ col: c.col, row: c.row })),
+      centerX: t.centerX ?? t.col,
+      centerZ: t.centerZ ?? t.row,
+      level: t.level,
+      totalInvested: t.totalInvested,
+      rune: t.rune ? { uid: t.rune.uid, runeId: t.rune.runeId } : null,
+      damage: t.damage,
+      fireRate: t.fireRate,
+      range: t.range,
+      projectileSpeed: t.projectileSpeed,
+      targeting: t.targeting,
+      angle: t.angle || 0,
+      recoil: t.recoil || 0,
+      elevation: t.elevation ?? 0.88,
+    })),
+    enemies: compactEnemies,
+    projectiles: compactProjectiles,
+  };
+}
+
+export function applyCoopSnapshot(state, snap, localPlayerIndex = 1) {
+  if (!snap || typeof snap !== 'object') return { gridChanged: false, towersChanged: false };
+
+  let gridChanged = false;
+  let towersChanged = false;
+
+  if (snap.full) {
+    if (Array.isArray(snap.grid) && snap.grid.length === state.grid.length) {
+      for (let i = 0; i < snap.grid.length; i++) {
+        if (state.grid[i] !== snap.grid[i]) {
+          state.grid[i] = snap.grid[i];
+          gridChanged = true;
+        }
+      }
+    }
+    if (snap.wallShapeMap && typeof snap.wallShapeMap === 'object') {
+      state.wallShapeMap = { ...snap.wallShapeMap };
+    }
+    if (Array.isArray(snap.towerGrid) && snap.towerGrid.length === state.towerGrid.length) {
+      state.towerGrid.set(snap.towerGrid);
+    }
+    if (gridChanged) {
+      state.distanceField = computeDistanceField(state.grid, state.cols, state.rows, state.coreCells);
+      state.spawnPaths = computeSpawnPaths(state.spawns, state.distanceField, state.cols, state.rows);
+      state.totalPathLength = sumSpawnDistances(state.spawns, state.distanceField, state.cols);
+    }
+    if (typeof snap.maxCoreHp === 'number') state.maxCoreHp = snap.maxCoreHp;
+    if (typeof snap.prepTimeLimit === 'number') state.prepTimeLimit = snap.prepTimeLimit;
+    if (typeof snap.blocksPerRound === 'number') state.blocksPerRound = snap.blocksPerRound;
+    if (Array.isArray(snap.hand)) {
+      state.hand = snap.hand.map((c) => ({ uid: c.uid, shapeId: c.shapeId }));
+      state.selectedHandIndex = Math.min(state.selectedHandIndex, Math.max(0, state.hand.length - 1));
+    }
+    if (Array.isArray(snap.players) && snap.players.length === 2) {
+      state.players = snap.players.map((p, idx) => ({
+        index: idx,
+        gold: p.gold,
+        runeInventory: (p.runeInventory || []).map((r) => ({ uid: r.uid, runeId: r.runeId })),
+        pendingRewards: (p.pendingRewards || []).map((r) => ({ ...r })),
+        acquiredRewards: (p.acquiredRewards || []).map((r) => ({ ...r })),
+        modifiers: { ...(p.modifiers || {}) },
+        ready: !!p.ready,
+      }));
+    }
+    if (Array.isArray(snap.towers)) {
+      state.towers = snap.towers.map((t) => ({ ...t }));
+      towersChanged = true;
+      if (state.selectedTowerId != null && !state.towers.some((t) => t.id === state.selectedTowerId)) {
+        state.selectedTowerId = null;
+      }
+    }
+  } else {
+    if (Array.isArray(snap.playersGold) && state.players) {
+      state.players[0].gold = snap.playersGold[0];
+      state.players[1].gold = snap.playersGold[1];
+    }
+    if (Array.isArray(snap.playersReady) && state.players) {
+      state.players[0].ready = !!snap.playersReady[0];
+      state.players[1].ready = !!snap.playersReady[1];
+    }
+    if (Array.isArray(snap.towerAngles)) {
+      for (const [id, angle, recoil] of snap.towerAngles) {
+        const t = state.towers.find((tw) => tw.id === id);
+        if (t) {
+          t.angle = angle;
+          t.recoil = recoil;
+        }
+      }
+    }
+  }
+
+  if (typeof snap.phase === 'string') state.phase = snap.phase;
+  if (typeof snap.waveIndex === 'number') state.waveIndex = snap.waveIndex;
+  if (typeof snap.waveTotalEnemies === 'number') state.waveTotalEnemies = snap.waveTotalEnemies;
+  if (typeof snap.spawnQueueLen === 'number') {
+    state.spawnQueue = new Array(snap.spawnQueueLen);
+  }
+  if (typeof snap.coreHp === 'number') state.coreHp = snap.coreHp;
+  if (typeof snap.speed === 'number') state.speed = snap.speed;
+  if (typeof snap.prepTimeRemaining === 'number') state.prepTimeRemaining = snap.prepTimeRemaining;
+  if (typeof snap.coopBlockTurnIndex === 'number') state.coopBlockTurnIndex = snap.coopBlockTurnIndex;
+  if (Array.isArray(snap.enemies)) state.enemies = snap.enemies.map((e) => ({ ...e, dead: false, reachedCore: false }));
+  if (Array.isArray(snap.projectiles)) state.projectiles = snap.projectiles.map((p) => ({ ...p, done: false }));
+
+  syncLocalPlayerView(state, localPlayerIndex);
+  return { gridChanged, towersChanged };
 }
 
 export function drainEvents(state) {

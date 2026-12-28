@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {
   CELL,
+  COOP_BOUNTY_SHARE,
+  COOP_CLEAR_BONUS_SHARE,
   ENEMIES,
   GAME_VERSION,
   M1_WAVES,
@@ -19,6 +21,7 @@ import {
 } from '../src/core/constants.js';
 import { cellIndex, computeDistanceField, tracePath, validateBlockPlacement } from '../src/core/pathfinding.js';
 import {
+  applyCoopSnapshot,
   applyDamageToEnemy,
   canPlaceTower,
   clearTool,
@@ -27,8 +30,10 @@ import {
   createGameState,
   cycleTowerTargeting,
   drainEvents,
+  exportCoopSnapshot,
   getActiveBoss,
   getNextWaveSummary,
+  getPlayer,
   getTowerAtCell,
   getWaveEnemyCounts,
   getWaveTotalEnemies,
@@ -40,11 +45,13 @@ import {
   selectHandCard,
   selectTarget,
   sellTower,
+  setPlayerReady,
   setSelectedTowerType,
   socketRune,
   spawnEnemyAt,
   startNextWave,
   stepSimulation,
+  syncLocalPlayerView,
   unsocketRune,
   upgradeTower,
 } from '../src/core/sim.js';
@@ -352,9 +359,9 @@ import {
   console.log(`PASS: targeting 'first' & Wave 1 clear -> reward(3 choices, rune guaranteed) -> Wave 2 prep (gold=${state.gold})`);
 }
 
-// 14. M2 metadata: version 3.0.0-m2.0, 5 towers, 4 runes, 12 waves, Wave 6 Elite & Wave 12 Boss
+// 14. M3 metadata: version 3.0.0-m3.0, 5 towers, 4 runes, 12 waves, Wave 6 Elite & Wave 12 Boss
 {
-  assert.equal(GAME_VERSION, '3.0.0-m2.0');
+  assert.equal(GAME_VERSION, '3.0.0-m3.0');
   assert.deepEqual(TOWER_KEYS, ['arrow', 'frost', 'flame', 'arcane', 'mortar']);
   assert.deepEqual(RUNE_KEYS, ['ember', 'sunder', 'chain', 'bounty']);
   assert.equal(WAVES.length, 12, 'M2 must have 12 waves');
@@ -648,6 +655,185 @@ import {
   assert.equal(spawned.speed, a12.speed);
   assert.equal(spawned.armor, a12.armor);
   console.log(`PASS: multi-stat enemy scaling (grunt W1 ${g1.maxHp}hp/${g1.speed}spd/${g1.armor}arm -> W12 ${g12.maxHp}hp/${g12.speed}spd/${g12.armor}arm)`);
+}
+
+// 24. M3 Co-op: 60% shared kill bounty, 75% clear bonus share, personal gold & independent rune inventories
+{
+  const state = createGameState({ preset: 'coop', seed: 240 });
+  assert.equal(state.mode, 'coop');
+  assert.equal(state.prepTimeLimit, PREP_TIMER_COOP_SEC);
+  assert.equal(state.players.length, 2);
+
+  const p0Start = state.players[0].gold;
+  const p1Start = state.players[1].gold;
+  assert.equal(p0Start, p1Start);
+
+  // Kill bounty shares COOP_BOUNTY_SHARE (60%) to both players
+  state.phase = 'combat';
+  const grunt = spawnEnemyAt(state, 'grunt', 0);
+  const expectedKillShare = Math.max(1, Math.round(grunt.bounty * COOP_BOUNTY_SHARE));
+  applyDamageToEnemy(state, grunt, 999);
+  assert.equal(state.players[0].gold - p0Start, expectedKillShare, 'P1 must get 60% shared kill bounty');
+  assert.equal(state.players[1].gold - p1Start, expectedKillShare, 'P2 must get 60% shared kill bounty');
+
+  // Wave clear bonus shares COOP_CLEAR_BONUS_SHARE (75%) to both players
+  const p0BeforeClear = state.players[0].gold;
+  const p1BeforeClear = state.players[1].gold;
+  const waveClearBase = state.waves[0].clearBonus;
+  const expectedClearShare = Math.round(waveClearBase * COOP_CLEAR_BONUS_SHARE);
+  state.spawnQueue = [];
+  state.enemies = [];
+  stepSimulation(state, 1 / 60);
+  assert.equal(state.phase, 'reward');
+  assert.equal(state.players[0].gold - p0BeforeClear, expectedClearShare, 'P1 must get 75% clear bonus share');
+  assert.equal(state.players[1].gold - p1BeforeClear, expectedClearShare, 'P2 must get 75% clear bonus share');
+
+  // Independent rune inventories per player
+  const r0 = grantRune(state, 'ember', { playerIndex: 0 });
+  const r1 = grantRune(state, 'chain', { playerIndex: 1 });
+  assert.equal(state.players[0].runeInventory.length, 1);
+  assert.equal(state.players[1].runeInventory.length, 1);
+  assert.equal(state.players[0].runeInventory[0].uid, r0.uid);
+  assert.equal(state.players[1].runeInventory[0].uid, r1.uid);
+  assert.notEqual(r0.uid, r1.uid);
+  console.log(`PASS: coop 60% kill bounty (+${expectedKillShare}g), 75% clear bonus (+${expectedClearShare}g) & independent rune inventories`);
+}
+
+// 25. M3 Co-op: alternating coopBlockTurnIndex enforcement while teammate can still place towers
+{
+  const state = createGameState({ preset: 'coop', seed: 250 });
+  state.players[0].gold = 300;
+  state.players[1].gold = 300;
+  syncLocalPlayerView(state, 0);
+  assert.equal(state.coopBlockTurnIndex, 0, 'Co-op starts on P1 turn');
+
+  // Guest (P2) cannot place a wall out of turn when enforceTurn is true
+  const outOfTurn = placeSelectedBlock(state, 5, 5, { playerIndex: 1, handIndex: 0, rotation: 0, enforceTurn: true });
+  assert.equal(outOfTurn.ok, false);
+  assert.match(outOfTurn.reason, /輪到隊友/);
+
+  // P1 places valid wall -> turn switches to P2
+  let placedP1 = null;
+  for (let r = 3; r < state.rows - 4 && !placedP1; r++) {
+    for (let c = 2; c < state.cols - 3 && !placedP1; c++) {
+      const res = placeSelectedBlock(state, c, r, { playerIndex: 0, handIndex: 0, rotation: 0, enforceTurn: true });
+      if (res.ok) placedP1 = res;
+    }
+  }
+  assert.ok(placedP1, 'P1 must be able to place a wall on their turn');
+  assert.equal(state.coopBlockTurnIndex, 1, 'Turn must alternate to P2 after P1 places');
+
+  // P1 is now blocked from placing out of turn
+  const p1Again = placeSelectedBlock(state, 5, 5, { playerIndex: 0, handIndex: 0, rotation: 0, enforceTurn: true });
+  assert.equal(p1Again.ok, false);
+
+  // Even while it is P2's wall turn, P1 can still build a tower on an existing wall cell
+  const wallCell = placedP1.cells[0];
+  const p1Tower = placeTower(state, wallCell.col, wallCell.row, 'arrow', { playerIndex: 0 });
+  assert.equal(p1Tower.ok, true, 'Teammate must still be able to place towers on existing walls out of wall-turn');
+  assert.equal(p1Tower.tower.ownerIndex, 0);
+  console.log('PASS: coop alternating block turns & concurrent tower placement');
+}
+
+// 26. M3 Co-op: tower ownership enforcement across upgrade, sell, targeting & runes
+{
+  const state = createGameState({ preset: 'coop', seed: 260 });
+  state.players[0].gold = 400;
+  state.players[1].gold = 400;
+  state.grid[cellIndex(6, 7, state.cols)] = CELL.WALL;
+  const rP1 = grantRune(state, 'ember', { playerIndex: 0 });
+  const rP2 = grantRune(state, 'sunder', { playerIndex: 1 });
+
+  const built = placeTower(state, 6, 7, 'arrow', { playerIndex: 0 });
+  assert.equal(built.ok, true);
+  assert.equal(built.tower.ownerIndex, 0);
+
+  // P2 cannot upgrade, sell, retarget, socket, or unsocket P1's tower
+  assert.equal(upgradeTower(state, built.tower.id, { playerIndex: 1 }).ok, false);
+  assert.equal(sellTower(state, built.tower.id, { playerIndex: 1 }).ok, false);
+  assert.equal(cycleTowerTargeting(state, built.tower.id, 'closest', { playerIndex: 1 }).ok, false);
+  assert.equal(socketRune(state, built.tower.id, rP2.uid, { playerIndex: 1 }).ok, false);
+
+  // P1 can manage their own tower
+  assert.equal(socketRune(state, built.tower.id, rP1.uid, { playerIndex: 0 }).ok, true);
+  assert.equal(unsocketRune(state, built.tower.id, { playerIndex: 1 }).ok, false);
+  assert.equal(upgradeTower(state, built.tower.id, { playerIndex: 0 }).ok, true);
+  assert.equal(cycleTowerTargeting(state, built.tower.id, 'strongest', { playerIndex: 0 }).ok, true);
+  assert.equal(unsocketRune(state, built.tower.id, { playerIndex: 0 }).ok, true);
+  assert.equal(sellTower(state, built.tower.id, { playerIndex: 0 }).ok, true);
+  assert.equal(getTowerAtCell(state, 6, 7), null);
+  console.log('PASS: coop tower ownership guards (upgrade/sell/targeting/rune)');
+}
+
+// 27. M3 Co-op: dual-player reward gating & full/delta snapshot parity on Guest state
+{
+  const host = createGameState({ preset: 'coop', seed: 270 });
+  const guest = createGameState({ preset: 'coop', seed: 270 });
+
+  // Place a wall + tower on host and start wave
+  host.players[0].gold = 300;
+  host.players[1].gold = 300;
+  let placed = null;
+  for (let r = 3; r < host.rows - 4 && !placed; r++) {
+    for (let c = 2; c < host.cols - 3 && !placed; c++) {
+      const res = placeSelectedBlock(host, c, r, { playerIndex: 0, handIndex: 0, rotation: 0, enforceTurn: true });
+      if (res.ok) placed = res;
+    }
+  }
+  assert.ok(placed);
+  const tw = placeTower(host, placed.cells[0].col, placed.cells[0].row, 'frost', { playerIndex: 1 });
+  assert.equal(tw.ok, true);
+
+  // Clear Wave 1 into dual-player reward phase
+  host.phase = 'combat';
+  host.spawnQueue = [];
+  host.enemies = [];
+  stepSimulation(host, 1 / 60);
+  assert.equal(host.phase, 'reward');
+  assert.equal(host.players[0].pendingRewards.length, 3);
+  assert.equal(host.players[1].pendingRewards.length, 3);
+
+  // P1 picks reward -> must stay in 'reward' waiting for P2
+  const pick0 = pickReward(host, 0, { playerIndex: 0 });
+  assert.equal(pick0.ok, true);
+  assert.equal(host.phase, 'reward', 'Must stay in reward phase until BOTH players pick');
+  assert.equal(host.players[0].pendingRewards.length, 0);
+  assert.equal(host.players[1].pendingRewards.length, 3);
+
+  // Snapshot full sync while waiting in reward
+  const fullSnap = exportCoopSnapshot(host, { full: true });
+  const applyRes = applyCoopSnapshot(guest, fullSnap, 1);
+  assert.equal(applyRes.gridChanged, true);
+  assert.equal(applyRes.towersChanged, true);
+  assert.equal(guest.localPlayerIndex, 1);
+  assert.deepEqual(guest.wallShapeMap, host.wallShapeMap);
+  assert.equal(guest.towers.length, 1);
+  assert.equal(guest.towers[0].ownerIndex, 1);
+  assert.equal(guest.phase, 'reward');
+  assert.equal(guest.pendingRewards.length, 3, 'Guest view must reflect P2 pending rewards');
+  assert.equal(guest.gold, host.players[1].gold, 'Guest view must reflect P2 personal gold');
+
+  // P2 picks reward -> advances to Wave 2 prep and clears ready flags
+  setPlayerReady(host, 0, true);
+  const pick1 = pickReward(host, 0, { playerIndex: 1 });
+  assert.equal(pick1.ok, true);
+  assert.equal(host.phase, 'prep', 'Advances to prep once both players pick');
+  assert.equal(host.waveIndex, 1);
+  assert.equal(getPlayer(host, 0).ready, false);
+
+  // Delta snapshot sync during combat
+  host.phase = 'combat';
+  spawnEnemyAt(host, 'grunt', 0);
+  const deltaSnap = exportCoopSnapshot(host, { full: false });
+  assert.equal(deltaSnap.full, false);
+  const deltaRes = applyCoopSnapshot(guest, deltaSnap, 1);
+  assert.equal(deltaRes.gridChanged, false);
+  assert.equal(deltaRes.towersChanged, false);
+  assert.equal(guest.phase, 'combat');
+  assert.equal(guest.waveIndex, 1);
+  assert.equal(guest.enemies.length, 1);
+  assert.equal(guest.gold, host.players[1].gold);
+  console.log('PASS: coop dual-player rewards & full/delta snapshot parity');
 }
 
 console.log('ALL CORE TESTS PASSED');

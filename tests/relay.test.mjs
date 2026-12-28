@@ -278,10 +278,107 @@ async function testRoomNotFound() {
   console.log("PASS: room-not-found");
 }
 
+async function testCoopV3Relay() {
+  const code = pickCode();
+  const host = await openClient(code, "host", `coop-h-${code}`);
+  try {
+    await host.waitFor((m) => m?.t === "_ready", "coop host _ready");
+    const guest = await openClient(code, "join", `coop-g-${code}`);
+    try {
+      await host.waitFor((m) => m?.t === "_start", "coop host _start");
+      await guest.waitFor((m) => m?.t === "_start", "coop guest _start");
+
+      // 1. coop_action forwarded with server-stamped `from` (ignores spoofed from:"host")
+      guest.sendJson({
+        type: "coop_action",
+        from: "host",
+        action: "place_tower",
+        seq: 7,
+        payload: { col: 5, row: 6, towerType: "arrow" },
+      });
+      const actionMsg = await host.waitFor((m) => m?.type === "coop_action", "host coop_action");
+      assert.equal(actionMsg.from, "join", "Relay must stamp server-side from='join'");
+      assert.equal(actionMsg.action, "place_tower");
+      assert.equal(actionMsg.seq, 7);
+      assert.equal(actionMsg.payload.towerType, "arrow");
+
+      // 2. Host-only coop_sync guard: Guest spoof must be dropped
+      guest.sendJson({ type: "coop_sync", full: true, snap: { spoofed: true }, events: [] });
+      await new Promise((r) => setTimeout(r, 150));
+      assert.ok(
+        !host.getQueue().some((m) => m?.type === "coop_sync"),
+        "Guest-originated coop_sync must be dropped by relay"
+      );
+
+      host.sendJson({
+        type: "coop_sync",
+        full: true,
+        snap: { phase: "prep", waveIndex: 0 },
+        events: [{ type: "wave_ready" }],
+      });
+      const syncMsg = await guest.waitFor((m) => m?.type === "coop_sync", "guest coop_sync");
+      assert.equal(syncMsg.from, "host");
+      assert.equal(syncMsg.full, true);
+      assert.equal(syncMsg.snap.phase, "prep");
+      assert.equal(syncMsg.events.length, 1);
+
+      // 3. coop_ghost relay with sanitized fields
+      guest.sendJson({
+        type: "coop_ghost",
+        active: true,
+        kind: "tower",
+        towerType: "mortar",
+        col: 4,
+        row: 5,
+        rotation: 9,
+        ok: true,
+      });
+      const ghostMsg = await host.waitFor((m) => m?.type === "coop_ghost", "host coop_ghost");
+      assert.equal(ghostMsg.from, "join");
+      assert.equal(ghostMsg.kind, "tower");
+      assert.equal(ghostMsg.towerType, "mortar");
+      assert.equal(ghostMsg.rotation, 3, "Rotation must be clamped to 0..3");
+      assert.equal(ghostMsg.ok, true);
+
+      // 4. coop_ready relay
+      guest.sendJson({ type: "coop_ready", ready: true });
+      const readyMsg = await host.waitFor((m) => m?.type === "coop_ready", "host coop_ready");
+      assert.equal(readyMsg.from, "join");
+      assert.equal(readyMsg.ready, true);
+
+      // 5. coop_match_end guard: Guest spoof dropped, Host ends match -> mutual rematch works
+      guest.sendJson({ type: "coop_match_end", outcome: "victory" });
+      await new Promise((r) => setTimeout(r, 150));
+      assert.ok(
+        !host.getQueue().some((m) => m?.type === "coop_match_end"),
+        "Guest-originated coop_match_end must be dropped"
+      );
+
+      host.sendJson({ type: "coop_match_end", outcome: "victory" });
+      const endMsg = await guest.waitFor((m) => m?.type === "coop_match_end", "guest coop_match_end");
+      assert.equal(endMsg.outcome, "victory");
+
+      guest.sendJson({ type: "rematch_request" });
+      await host.waitFor((m) => m?.type === "rematch_request", "host rematch_request");
+      host.sendJson({ type: "rematch_request" });
+      const rmH = await host.waitFor((m) => m?.t === "_start" && m?.rematch === true, "coop host rematch");
+      const rmG = await guest.waitFor((m) => m?.t === "_start" && m?.rematch === true, "coop guest rematch");
+      assert.equal(rmH.seed, rmG.seed);
+
+      console.log("PASS: coop-v3 relay (coop_action, coop_sync guard, coop_ghost, coop_ready, coop_match_end, rematch)");
+    } finally {
+      await guest.leave();
+    }
+  } finally {
+    await host.leave();
+  }
+}
+
 await testIndexScriptSyntax();
 await testHealth();
 await testRoomNotFound();
 await testPairFullwidthRelayPingAndRematch();
 await testLobbyHostDropAndReconnect();
 await testMidMatchDisconnectAndReconnect();
+await testCoopV3Relay();
 console.log("ALL RELAY TESTS PASSED");

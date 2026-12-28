@@ -1,10 +1,12 @@
-// Drop Defence v3.0 — Shared core constants & baseline data (M2 Towers, Runes, 12 Waves)
+// Drop Defence v3.0 — Shared core constants & baseline data (M3 Online Co-op + M2 Towers, Runes, 12 Waves)
 
-export const GAME_VERSION = '3.0.0-m2.0';
+export const GAME_VERSION = '3.0.0-m3.0';
 
 export const PREP_CARDS_PER_ROUND = 3;
 export const PREP_TIMER_SOLO_SEC = 100;
 export const PREP_TIMER_COOP_SEC = 60;
+export const COOP_BOUNTY_SHARE = 0.6;
+export const COOP_CLEAR_BONUS_SHARE = 0.75;
 
 export const SELL_REFUND_RATE = 0.7;
 export const MAX_TOWER_LEVEL = 3;

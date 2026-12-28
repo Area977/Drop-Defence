@@ -668,7 +668,7 @@ export function createMortarTowerMesh() {
   return { group, turret, bow, flag: null, levelPips, runeOrb };
 }
 
-export function createTowerMesh(tower) {
+export function createTowerMesh(tower, { showOwnerRing = false } = {}) {
   let entry;
   switch (tower.type) {
     case 'frost':
@@ -687,6 +687,27 @@ export function createTowerMesh(tower) {
     default:
       entry = createArrowTowerMesh();
       break;
+  }
+  if (showOwnerRing || tower.showOwnerRing) {
+    const innerR = tower.footprint > 1 ? 0.86 : 0.42;
+    const outerR = tower.footprint > 1 ? 0.99 : 0.51;
+    const ringGeo = new THREE.RingGeometry(innerR, outerR, 24);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ownerHex = tower.ownerIndex === 1 ? 0xf472b6 : 0x38bdf8;
+    const ring = new THREE.Mesh(
+      ringGeo,
+      new THREE.MeshBasicMaterial({
+        color: ownerHex,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    ring.position.y = 0.03;
+    ring.renderOrder = 2;
+    entry.group.add(ring);
+    entry.ownerRing = ring;
   }
   updateTowerVisuals(entry, tower);
   return entry;

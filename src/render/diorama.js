@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { CELL, TETROMINOES, TOWERS } from '../core/constants.js';
 import { cellIndex } from '../core/pathfinding.js';
-import { computeTowerStats } from '../core/sim.js';
+import { computeTowerStats, getShapeWorldCells, getTowerFootprintCells } from '../core/sim.js';
 import { buildOutdoorEnvironment } from './environment.js';
 import {
   WALL_HEIGHT,
@@ -56,6 +56,7 @@ export class DioramaRenderer {
     this.hoveredCell = null;
     this.selectedCell = null;
     this.dragPreview = null; // { kind: 'block' | 'tower', handIndex?, towerType?, cell }
+    this.peerGhost = null;
     this.currentPreview = null;
     this.previewTowerInfo = null;
     this.dragState = null;
@@ -163,6 +164,7 @@ export class DioramaRenderer {
     this.projGroup = new THREE.Group();
     this.fxGroup = new THREE.Group();
     this.previewGroup = new THREE.Group();
+    this.peerPreviewGroup = new THREE.Group();
 
     // Unmistakable danger-crimson monster fiber-optic routes -> Castle Keep
     this.activePathLayer = new FiberPathLayer({
@@ -228,6 +230,7 @@ export class DioramaRenderer {
       this.enemyGroup,
       this.projGroup,
       this.previewGroup,
+      this.peerPreviewGroup,
       this.fxGroup
     );
 
@@ -651,9 +654,83 @@ export class DioramaRenderer {
     this.callbacks.onPreviewChange?.(null);
   }
 
+  setPeerGhost(ghost) {
+    this.peerGhost = ghost && ghost.active ? ghost : null;
+    for (let i = this.peerPreviewGroup.children.length - 1; i >= 0; i--) {
+      const child = this.peerPreviewGroup.children[i];
+      this.peerPreviewGroup.remove(child);
+      if (child.geometry && child.geometry !== this.previewBoxGeo && child.geometry !== this.padGeo) {
+        child.geometry.dispose();
+      }
+      if (child.material) child.material.dispose();
+    }
+    if (!this.peerGhost || this.peerGhost.col < 0 || this.peerGhost.row < 0) return;
+
+    const tintHex = this.peerGhost.from === 'host' ? 0x38bdf8 : 0xf472b6;
+    const mat = new THREE.MeshBasicMaterial({
+      color: this.peerGhost.ok ? tintHex : 0xff3b52,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+
+    if (this.peerGhost.kind === 'block' && this.peerGhost.shapeId) {
+      const cells = getShapeWorldCells(
+        this.peerGhost.shapeId,
+        this.peerGhost.rotation || 0,
+        this.peerGhost.col,
+        this.peerGhost.row
+      );
+      for (const c of cells) {
+        if (c.col < 0 || c.col >= this.state.cols || c.row < 0 || c.row >= this.state.rows) continue;
+        const m = new THREE.Mesh(this.previewBoxGeo, mat);
+        m.position.copy(this.gridToWorld(c.col, c.row, WALL_HEIGHT / 2 + 0.05));
+        this.peerPreviewGroup.add(m);
+      }
+    } else if (this.peerGhost.kind === 'tower') {
+      const def = TOWERS[this.peerGhost.towerType] || TOWERS.arrow;
+      const cells = getTowerFootprintCells(this.peerGhost.col, this.peerGhost.row, def.footprint || 1);
+      for (const c of cells) {
+        if (c.col < 0 || c.col >= this.state.cols || c.row < 0 || c.row >= this.state.rows) continue;
+        const m = new THREE.Mesh(this.padGeo, mat);
+        m.position.copy(this.gridToWorld(c.col, c.row, WALL_HEIGHT + 0.09));
+        this.peerPreviewGroup.add(m);
+      }
+    }
+  }
+
+  syncFromSnapshot({ gridChanged = false, towersChanged = false } = {}) {
+    if (gridChanged) {
+      const shapeMap = this.state.wallShapeMap || {};
+      for (let row = 0; row < this.state.rows; row++) {
+        for (let col = 0; col < this.state.cols; col++) {
+          const idx = cellIndex(col, row, this.state.cols);
+          if (this.state.grid[idx] === CELL.WALL && !this.wallMeshes.has(idx)) {
+            const shapeId = shapeMap[idx];
+            this.addWallMesh(col, row, TETROMINOES[shapeId] || '#8590a8');
+          }
+        }
+      }
+      this.rebuildActivePaths();
+    }
+    if (towersChanged) {
+      const liveIds = new Set(this.state.towers.map((t) => t.id));
+      for (const id of [...this.towerMeshes.keys()]) {
+        if (!liveIds.has(id)) {
+          this.removeTowerMesh(id);
+        }
+      }
+      for (const t of this.state.towers) {
+        const entry = this.ensureTowerMesh(t);
+        updateTowerVisuals(entry, t);
+      }
+      this.syncPreview();
+    }
+  }
+
   ensureTowerMesh(tower) {
     if (this.towerMeshes.has(tower.id)) return this.towerMeshes.get(tower.id);
-    const entry = createTowerMesh(tower);
+    const entry = createTowerMesh(tower, { showOwnerRing: this.state.mode === 'coop' });
     entry.group.position.copy(
       this.gridToWorld(tower.centerX ?? tower.col, tower.centerZ ?? tower.row, tower.elevation)
     );
@@ -1149,6 +1226,14 @@ export class DioramaRenderer {
       a.line.material.dispose();
     }
     this.arcs = [];
+    for (let i = this.peerPreviewGroup.children.length - 1; i >= 0; i--) {
+      const child = this.peerPreviewGroup.children[i];
+      this.peerPreviewGroup.remove(child);
+      if (child.geometry && child.geometry !== this.previewBoxGeo && child.geometry !== this.padGeo) {
+        child.geometry.dispose();
+      }
+      if (child.material) child.material.dispose();
+    }
     this.activePathLayer.dispose();
     this.previewPathLayer.dispose();
     if (this.envTex) this.envTex.dispose();

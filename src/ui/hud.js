@@ -1,4 +1,4 @@
-// Drop Defence v3.0 — Outdoor Storybook responsive HUD (M2 Tabbed Pop-up Trays + Drag-and-Drop)
+// Drop Defence v3.0 — Outdoor Storybook responsive HUD (M3 Online Co-op + M2 Tabbed Trays)
 import {
   MAX_TOWER_LEVEL,
   RUNES,
@@ -106,7 +106,20 @@ export class HudController {
     this.lastRewardKey = '';
     this.lastPreviewKey = '';
     this.openTab = null; // null | 'block' | 'tower'
+    this.netMeta = {
+      online: false,
+      role: null, // 'host' | 'join' | null
+      rttMs: null,
+      peerDisconnected: false,
+      rematchRequested: false,
+    };
+    this.lobbyTab = 'host';
     this.renderShell();
+  }
+
+  setNetMeta(patch = {}) {
+    this.netMeta = { ...this.netMeta, ...patch };
+    this.sync(null);
   }
 
   setOpenTab(tab) {
@@ -124,15 +137,18 @@ export class HudController {
 
   renderShell() {
     this.root.innerHTML = `
+      <div class="hud-top-stack">
       <header class="hud-top">
         <div class="hud-group">
           <div class="badge badge-hp" title="城堡生命">🏰 <span id="hud-hp"></span></div>
-          <div class="badge badge-gold" title="金幣">🪙 <span id="hud-gold"></span></div>
+          <div class="badge badge-gold" title="我的金幣">🪙 <span id="hud-gold"></span></div>
           <div class="badge" title="波次">⚔️ <span id="hud-wave"></span></div>
           <div class="badge badge-monsters" id="hud-monsters-badge" title="剩餘怪物 / 本波怪物總數">👾 <span id="hud-monsters"></span></div>
           <div class="badge badge-path" id="hud-path-badge" title="怪物總路徑長度">🧭 <span id="hud-path"></span></div>
           <div class="badge badge-timer" id="hud-timer-badge" title="備戰剩餘時間">⏱ <span id="hud-timer"></span></div>
           <div class="badge badge-runes hidden" id="hud-runes-badge" title="背包中未鑲嵌符文">💎 <span id="hud-runes">0</span></div>
+          <div class="badge badge-coop-turn hidden" id="hud-coop-turn"></div>
+          <div class="badge badge-coop-peer hidden" id="hud-coop-peer"></div>
         </div>
         <div class="hud-group">
           <button class="hud-btn view-toggle-btn" id="btn-view-mode" title="切換 2.5D / 北上俯瞰 (V)">🎥 2.5D</button>
@@ -155,6 +171,7 @@ export class HudController {
       </header>
 
       <div class="hud-subbar">
+        <div class="coop-disconnect-banner hidden" id="coop-disconnect-banner">⚠️ 隊友暫時斷線，等待重連中…</div>
         <div class="wave-preview-pill hidden" id="wave-preview-pill"></div>
         <div class="boss-bar-wrap hidden" id="boss-bar-wrap">
           <div class="boss-bar-head">
@@ -163,6 +180,7 @@ export class HudController {
           </div>
           <div class="boss-bar-track"><div class="boss-bar-fill" id="boss-bar-fill" style="width:100%"></div></div>
         </div>
+      </div>
       </div>
 
       <aside class="inspector-panel hidden" id="inspector-panel"></aside>
@@ -176,8 +194,9 @@ export class HudController {
       <div id="hud-reward-overlay" class="hud-overlay hidden">
         <div class="reward-card-wrap">
           <h2 id="reward-title"></h2>
-          <p class="reward-sub">選擇 1 項戰術獎勵（備戰倒數已暫停，可按 1 / 2 / 3）</p>
+          <p class="reward-sub" id="reward-sub">選擇 1 項戰術獎勵（備戰倒數已暫停，可按 1 / 2 / 3）</p>
           <div class="reward-grid" id="reward-grid"></div>
+          <div class="reward-waiting-note hidden" id="reward-waiting">✅ 已選擇戰術獎勵，等待隊友選擇…</div>
         </div>
       </div>
 
@@ -194,13 +213,57 @@ export class HudController {
 
       <div id="start-screen" class="title-overlay">
         <div class="title-card">
-          <span class="title-badge">v3.0 M2</span>
+          <span class="title-badge">v3.0 M3</span>
           <h1>Drop Defence</h1>
           <p class="title-sub">2.5D 室外童話風迷宮築城 × Roguelite 塔防</p>
           <div class="title-menu">
             <button class="menu-btn primary" id="btn-start-solo">⚔️ 單人遊戲</button>
             <button class="menu-btn secondary" id="btn-start-coop">🤝 合作</button>
             <button class="menu-btn danger" id="btn-start-exit">🚪 離開遊戲</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="coop-lobby-modal" class="title-overlay hidden">
+        <div class="title-card lobby-card">
+          <span class="title-badge">雙人連線合作 · 桌面 / 手機跨裝置</span>
+          <h1 style="font-size:24px;margin-bottom:14px;">合作房間</h1>
+          <div class="lobby-tabs">
+            <button type="button" class="lobby-tab active" id="lobby-tab-host">🏠 建立房間</button>
+            <button type="button" class="lobby-tab" id="lobby-tab-join">🚪 加入房間</button>
+          </div>
+
+          <div class="lobby-panel" id="lobby-panel-host">
+            <div class="room-code-box">
+              <div class="room-code-label">分享此 4 位房碼給隊友</div>
+              <div class="room-code-val" id="lobby-host-code">----</div>
+            </div>
+            <div class="lobby-copy-row">
+              <button type="button" class="hud-btn" id="btn-copy-code">📋 複製房碼</button>
+              <button type="button" class="hud-btn" id="btn-copy-invite">🔗 複製邀請連結</button>
+            </div>
+            <button type="button" class="menu-btn primary" id="btn-create-room">建立 / 重新開房</button>
+          </div>
+
+          <div class="lobby-panel hidden" id="lobby-panel-join">
+            <input
+              id="input-room-code"
+              class="room-code-input"
+              type="text"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              maxlength="4"
+              placeholder="0000"
+              aria-label="輸入 4 位數字房碼"
+            />
+            <button type="button" class="menu-btn primary" id="btn-join-room">🚪 加入房間</button>
+          </div>
+
+          <div class="lobby-status" id="lobby-status">點擊建立房間，或輸入隊友房碼加入。</div>
+
+          <div class="lobby-footer-links">
+            <button type="button" class="lobby-link-btn" id="btn-coop-offline">單機試玩合作地圖（16×18 · 60s）</button>
+            <button type="button" class="lobby-link-btn" id="btn-lobby-back">← 返回主選單</button>
           </div>
         </div>
       </div>
@@ -257,6 +320,10 @@ export class HudController {
     this.$timer = this.root.querySelector('#hud-timer');
     this.$runesBadge = this.root.querySelector('#hud-runes-badge');
     this.$runes = this.root.querySelector('#hud-runes');
+    this.$coopTurn = this.root.querySelector('#hud-coop-turn');
+    this.$coopPeer = this.root.querySelector('#hud-coop-peer');
+    this.$coopDisconnect = this.root.querySelector('#coop-disconnect-banner');
+
     this.$previewPill = this.root.querySelector('#wave-preview-pill');
     this.$bossWrap = this.root.querySelector('#boss-bar-wrap');
     this.$bossName = this.root.querySelector('#boss-bar-name');
@@ -265,7 +332,9 @@ export class HudController {
     this.$inspector = this.root.querySelector('#inspector-panel');
     this.$rewardOverlay = this.root.querySelector('#hud-reward-overlay');
     this.$rewardTitle = this.root.querySelector('#reward-title');
+    this.$rewardSub = this.root.querySelector('#reward-sub');
     this.$rewardGrid = this.root.querySelector('#reward-grid');
+    this.$rewardWaiting = this.root.querySelector('#reward-waiting');
 
     this.$viewBtn = this.root.querySelector('#btn-view-mode');
     this.$elevPill = this.root.querySelector('#elev-pill');
@@ -295,7 +364,16 @@ export class HudController {
     this.$overlay = this.root.querySelector('#hud-overlay');
     this.$overlayTitle = this.root.querySelector('#overlay-title');
     this.$overlaySub = this.root.querySelector('#overlay-sub');
+    this.$btnRestart = this.root.querySelector('#btn-restart');
     this.$startScreen = this.root.querySelector('#start-screen');
+    this.$coopLobby = this.root.querySelector('#coop-lobby-modal');
+    this.$lobbyTabHost = this.root.querySelector('#lobby-tab-host');
+    this.$lobbyTabJoin = this.root.querySelector('#lobby-tab-join');
+    this.$lobbyPanelHost = this.root.querySelector('#lobby-panel-host');
+    this.$lobbyPanelJoin = this.root.querySelector('#lobby-panel-join');
+    this.$lobbyHostCode = this.root.querySelector('#lobby-host-code');
+    this.$inputRoomCode = this.root.querySelector('#input-room-code');
+    this.$lobbyStatus = this.root.querySelector('#lobby-status');
     this.$exitModal = this.root.querySelector('#exit-confirm-modal');
     this.$closedScreen = this.root.querySelector('#closed-screen');
 
@@ -312,22 +390,61 @@ export class HudController {
     this.$trayRotate.addEventListener('click', () => this.actions.rotateBlock());
     this.$trayClose.addEventListener('click', () => this.setOpenTab(null));
     this.$btnWave.addEventListener('click', () => this.actions.startWave());
-    this.root.querySelector('#btn-restart').addEventListener('click', () => this.actions.restart());
+    this.$btnRestart.addEventListener('click', () => this.actions.restart());
     this.root.querySelector('#btn-return-title').addEventListener('click', () => this.actions.returnToTitle());
     this.root.querySelector('#btn-start-solo').addEventListener('click', () => this.actions.startGame('solo'));
-    this.root.querySelector('#btn-start-coop').addEventListener('click', () => this.actions.startGame('coop'));
+    this.root.querySelector('#btn-start-coop').addEventListener('click', () => this.actions.openCoopLobby());
     this.root.querySelector('#btn-start-exit').addEventListener('click', () => this.actions.requestExit());
     this.root.querySelector('#btn-exit-yes').addEventListener('click', () => this.actions.confirmExit());
     this.root.querySelector('#btn-exit-no').addEventListener('click', () => this.actions.cancelExit());
     this.root.querySelector('#btn-reopen-game').addEventListener('click', () => this.actions.reopenGame());
 
+    this.$lobbyTabHost.addEventListener('click', () => this.setLobbyTab('host'));
+    this.$lobbyTabJoin.addEventListener('click', () => this.setLobbyTab('join'));
+    this.root.querySelector('#btn-create-room').addEventListener('click', () => this.actions.createCoopRoom());
+    this.root.querySelector('#btn-join-room').addEventListener('click', () =>
+      this.actions.joinCoopRoom(this.$inputRoomCode.value)
+    );
+    this.root.querySelector('#btn-copy-code').addEventListener('click', () => this.actions.copyRoomCode());
+    this.root.querySelector('#btn-copy-invite').addEventListener('click', () => this.actions.copyInviteLink());
+    this.root.querySelector('#btn-coop-offline').addEventListener('click', () => this.actions.startGame('coop'));
+    this.root.querySelector('#btn-lobby-back').addEventListener('click', () => this.actions.closeCoopLobby());
+    this.$inputRoomCode.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        this.actions.joinCoopRoom(this.$inputRoomCode.value);
+      }
+    });
+
     this.sync();
+  }
+
+  setLobbyTab(tab) {
+    this.lobbyTab = tab === 'join' ? 'join' : 'host';
+    const isHost = this.lobbyTab === 'host';
+    this.$lobbyTabHost.classList.toggle('active', isHost);
+    this.$lobbyTabJoin.classList.toggle('active', !isHost);
+    this.$lobbyPanelHost.classList.toggle('hidden', !isHost);
+    this.$lobbyPanelJoin.classList.toggle('hidden', isHost);
+  }
+
+  setLobbyState({ code = null, status = null, isError = false, inputValue = null } = {}) {
+    if (code !== null) {
+      this.$lobbyHostCode.textContent = code || '----';
+    }
+    if (inputValue !== null) {
+      this.$inputRoomCode.value = inputValue;
+    }
+    if (status !== null) {
+      this.$lobbyStatus.textContent = status;
+      this.$lobbyStatus.classList.toggle('err', !!isError);
+    }
   }
 
   setScreen(screen) {
     const isPlaying = screen === 'playing';
     this.root.classList.toggle('hud-screen-hidden', !isPlaying);
     this.$startScreen.classList.toggle('hidden', screen !== 'title');
+    this.$coopLobby.classList.toggle('hidden', screen !== 'coop-lobby');
     this.$closedScreen.classList.toggle('hidden', screen !== 'closed');
     if (screen !== 'title') {
       this.$exitModal.classList.add('hidden');
@@ -422,8 +539,12 @@ export class HudController {
 
   syncTray() {
     const s = this.state;
+    const isOnlineCoop = this.netMeta.online && s.mode === 'coop';
+    const localIdx = s.localPlayerIndex || 0;
+    const myBlockTurn = !isOnlineCoop || s.coopBlockTurnIndex === localIdx;
+
     this.$tabBlock.classList.toggle('active', this.openTab === 'block');
-    this.$tabBlock.classList.toggle('depleted', s.phase !== 'prep' || s.hand.length === 0);
+    this.$tabBlock.classList.toggle('depleted', s.phase !== 'prep' || s.hand.length === 0 || !myBlockTurn);
     this.$tabTower.classList.toggle('active', this.openTab === 'tower');
     this.$tabTower.classList.toggle('depleted', s.phase !== 'prep');
 
@@ -437,13 +558,13 @@ export class HudController {
     const trayKey =
       this.openTab === 'tower'
         ? `tower|${s.gold}|${s.phase}`
-        : `block|${s.phase}|${s.rotation}|${s.hand.map((c) => c.uid).join(',')}`;
+        : `block|${s.phase}|${s.rotation}|${myBlockTurn}|${s.hand.map((c) => c.uid).join(',')}`;
     if (trayKey === this.lastTrayKey) return;
     this.lastTrayKey = trayKey;
 
     if (this.openTab === 'block') {
       this.$trayTitle.textContent = `🧱 石牆分頁（拖曳至空地放置 · 餘 ${s.hand.length}/${s.blocksPerRound}）`;
-      this.$trayRotate.classList.toggle('hidden', s.phase !== 'prep' || s.hand.length === 0);
+      this.$trayRotate.classList.toggle('hidden', s.phase !== 'prep' || s.hand.length === 0 || !myBlockTurn);
 
       if (s.phase === 'combat') {
         this.$trayCards.innerHTML = `<div class="hand-status">戰鬥中 — 守完本波重抽 3 件</div>`;
@@ -451,6 +572,8 @@ export class HudController {
         this.$trayCards.innerHTML = `<div class="hand-status">請先選擇波次獎勵</div>`;
       } else if (s.hand.length === 0) {
         this.$trayCards.innerHTML = `<div class="hand-status done">本回合方塊已用完</div>`;
+      } else if (!myBlockTurn) {
+        this.$trayCards.innerHTML = `<div class="hand-status">輪到隊友放置石牆 — 你可以先建造或升級防禦塔！</div>`;
       } else {
         this.$trayCards.innerHTML = s.hand
           .map((card, idx) => {
@@ -526,8 +649,11 @@ export class HudController {
 
     const def = TOWERS[tower.type];
     const stats = computeTowerStats(s, tower);
+    const localIdx = s.localPlayerIndex || 0;
+    const ownerIdx = tower.ownerIndex ?? 0;
+    const isMine = s.mode !== 'coop' || !this.netMeta.online || ownerIdx === localIdx;
     const invKey = s.runeInventory.map((r) => `${r.uid}:${r.runeId}`).join(',');
-    const inspKey = `${tower.id}|${tower.level}|${tower.targeting}|${tower.rune?.uid || 0}|${s.gold}|${invKey}`;
+    const inspKey = `${tower.id}|${tower.level}|${tower.targeting}|${tower.rune?.uid || 0}|${s.gold}|${invKey}|${isMine}`;
     if (inspKey === this.lastInspectorKey) return;
     this.lastInspectorKey = inspKey;
 
@@ -539,6 +665,30 @@ export class HudController {
     if (stats.chainCount > 0) extras.push(`連鎖 +${stats.chainCount}`);
 
     const curRuneDef = tower.rune ? RUNES[tower.rune.runeId] : null;
+    const ownerTag =
+      s.mode === 'coop'
+        ? `<div class="insp-owner-tag p${ownerIdx}">${ownerIdx === 0 ? '🔵 P1 房主' : '🩷 P2 隊友'}</div>`
+        : '';
+
+    if (!isMine) {
+      this.$inspector.innerHTML = `
+        <div class="insp-head">
+          <div class="insp-title">${def.icon} ${def.name} · Lv.${tower.level}/${MAX_TOWER_LEVEL}</div>
+          <button class="insp-close" id="insp-close" title="關閉 (Esc)">✕</button>
+        </div>
+        ${ownerTag}
+        <div class="insp-stats">
+          傷害 <b>${stats.damage}</b> · 攻速 <b>${stats.fireRate}/s</b> · 射程 <b>${stats.range}</b>
+          ${extras.length ? `<br/>${extras.join(' · ')}` : ''}
+          ${curRuneDef ? `<br/>已鑲嵌：${curRuneDef.icon} ${curRuneDef.name}` : ''}
+        </div>
+        <div class="insp-readonly">隊友建造的防禦塔（僅供檢視）</div>
+      `;
+      this.$inspector.classList.remove('hidden');
+      this.$inspector.querySelector('#insp-close').addEventListener('click', () => this.actions.closeInspector());
+      return;
+    }
+
     const canUpgrade = tower.level < MAX_TOWER_LEVEL && s.gold >= stats.upgradeCost;
     const upgradeLabel =
       tower.level >= MAX_TOWER_LEVEL
@@ -550,6 +700,7 @@ export class HudController {
         <div class="insp-title">${def.icon} ${def.name} · Lv.${tower.level}/${MAX_TOWER_LEVEL}</div>
         <button class="insp-close" id="insp-close" title="關閉 (Esc)">✕</button>
       </div>
+      ${ownerTag}
       <div class="insp-stats">
         傷害 <b>${stats.damage}</b> · 攻速 <b>${stats.fireRate}/s</b> · 射程 <b>${stats.range}</b>
         ${extras.length ? `<br/>${extras.join(' · ')}` : ''}
@@ -626,10 +777,22 @@ export class HudController {
 
   syncRewardModal() {
     const s = this.state;
-    if (s.phase !== 'reward' || s.pendingRewards.length === 0) {
+    if (s.phase !== 'reward') {
       if (this.lastRewardKey !== '') {
         this.lastRewardKey = '';
         this.$rewardOverlay.classList.add('hidden');
+      }
+      return;
+    }
+
+    if (s.pendingRewards.length === 0) {
+      if (this.lastRewardKey !== `wait|${s.waveIndex}`) {
+        this.lastRewardKey = `wait|${s.waveIndex}`;
+        this.$rewardTitle.textContent = `🏆 第 ${s.waveIndex} 波守住！`;
+        this.$rewardSub.textContent = '合作模式需要兩位玩家都完成選擇後才會進入下一回合';
+        this.$rewardGrid.classList.add('hidden');
+        this.$rewardWaiting.classList.remove('hidden');
+        this.$rewardOverlay.classList.remove('hidden');
       }
       return;
     }
@@ -638,7 +801,10 @@ export class HudController {
     if (rKey === this.lastRewardKey) return;
     this.lastRewardKey = rKey;
 
+    this.$rewardGrid.classList.remove('hidden');
+    this.$rewardWaiting.classList.add('hidden');
     this.$rewardTitle.textContent = `🏆 第 ${s.waveIndex} 波守住！選擇 1 項戰術獎勵`;
+    this.$rewardSub.textContent = '選擇 1 項戰術獎勵（備戰倒數已暫停，可按 1 / 2 / 3）';
     this.$rewardGrid.innerHTML = s.pendingRewards
       .map(
         (r, idx) => `
@@ -676,6 +842,33 @@ export class HudController {
       this.$runesBadge.classList.add('hidden');
     }
 
+    const isOnlineCoop = this.netMeta.online && s.mode === 'coop';
+    if (isOnlineCoop && Array.isArray(s.players)) {
+      const localIdx = s.localPlayerIndex || 0;
+      const peerIdx = 1 - localIdx;
+      const peer = s.players[peerIdx];
+      const myTurn = s.coopBlockTurnIndex === localIdx;
+      this.$coopTurn.classList.remove('hidden');
+      this.$coopTurn.classList.toggle('waiting', !myTurn);
+      this.$coopTurn.textContent =
+        s.phase === 'prep'
+          ? myTurn
+            ? `${localIdx === 0 ? '🔵' : '🩷'} 輪到你放牆`
+            : '⏳ 等待隊友放牆'
+          : localIdx === 0
+            ? '🔵 P1 房主'
+            : '🩷 P2 隊友';
+
+      const rtt = this.netMeta.rttMs != null ? ` · 🟢 ${this.netMeta.rttMs}ms` : '';
+      this.$coopPeer.classList.remove('hidden');
+      this.$coopPeer.textContent = `👥 隊友 ${peer?.gold ?? 0}g${rtt}`;
+      this.$coopDisconnect.classList.toggle('hidden', !this.netMeta.peerDisconnected);
+    } else {
+      this.$coopTurn.classList.add('hidden');
+      this.$coopPeer.classList.add('hidden');
+      this.$coopDisconnect.classList.add('hidden');
+    }
+
     if (preview && preview.ok && preview.delta !== 0) {
       const sign = preview.delta > 0 ? '+' : '';
       this.$path.textContent = `${s.totalPathLength} → ${preview.nextDist} (${sign}${preview.delta})`;
@@ -699,13 +892,22 @@ export class HudController {
     this.$speed.textContent = `${s.speed}×`;
     this.$blockRem.textContent = `${s.hand.length}/${s.blocksPerRound}`;
 
+    const isGuest = isOnlineCoop && this.netMeta.role === 'join';
     if (s.phase === 'prep') {
       this.$btnWave.disabled = false;
-      const discardTag = s.hand.length > 0 ? ` · 棄餘${s.hand.length}` : '';
-      this.$btnWave.textContent = `下一波 ${shownWave}${discardTag}`;
-      this.$btnWave.title = s.hand.length > 0
-        ? `開始第 ${shownWave} 波（未使用的 ${s.hand.length} 件方塊會銷毀）`
-        : `開始第 ${shownWave} 波 (Space)`;
+      if (isGuest) {
+        const myReady = !!s.players?.[1]?.ready;
+        this.$btnWave.textContent = myReady ? '✅ 已就緒（取消）' : '✓ 準備下一波';
+        this.$btnWave.title = '通知房主你已準備好開始下一波';
+      } else {
+        const peerReady = isOnlineCoop && !!s.players?.[1]?.ready;
+        const discardTag = s.hand.length > 0 ? ` · 棄餘${s.hand.length}` : '';
+        const readyTag = peerReady ? ' · 隊友就緒!' : '';
+        this.$btnWave.textContent = `下一波 ${shownWave}${discardTag}${readyTag}`;
+        this.$btnWave.title = s.hand.length > 0
+          ? `開始第 ${shownWave} 波（未使用的 ${s.hand.length} 件方塊會銷毀）`
+          : `開始第 ${shownWave} 波 (Space)`;
+      }
     } else if (s.phase === 'reward') {
       this.$btnWave.disabled = true;
       this.$btnWave.textContent = '請選擇獎勵';
@@ -723,6 +925,13 @@ export class HudController {
       this.$overlay.classList.remove('hidden');
       this.$overlayTitle.textContent = s.phase === 'victory' ? '🎉 守城勝利！' : '🏰 城堡陷落';
       this.$overlaySub.textContent = `最終迷宮總長度：${s.totalPathLength} 格 · 剩餘金幣：${s.gold}g · 已獲獎勵：${s.acquiredRewards.length} 項`;
+      if (this.netMeta.online && this.netMeta.rematchRequested) {
+        this.$btnRestart.disabled = true;
+        this.$btnRestart.textContent = '等待隊友同意再戰…';
+      } else {
+        this.$btnRestart.disabled = false;
+        this.$btnRestart.textContent = '再戰一局';
+      }
     } else {
       this.$overlay.classList.add('hidden');
     }
