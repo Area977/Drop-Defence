@@ -123,7 +123,7 @@ export const TETROMINOES = Object.freeze({
   }),
   J: Object.freeze({
     id: 'J',
-    label: 'J形',
+    label: 'L形',
     color: '#4466e8',
     capColor: '#859eff',
     baseColor: '#263c99',

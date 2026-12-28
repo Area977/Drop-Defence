@@ -19,14 +19,14 @@ import { FiberPathLayer } from './pathRibbon.js';
 
 export const ELEV_MIN_DEG = 45;
 export const ELEV_MAX_DEG = 55;
-export const ELEV_DEFAULT_DEG = 50;
+export const ELEV_DEFAULT_DEG = 55;
 
 const ELEV_MIN_RAD = THREE.MathUtils.degToRad(ELEV_MIN_DEG);
 const ELEV_MAX_RAD = THREE.MathUtils.degToRad(ELEV_MAX_DEG);
 const ELEV_DEFAULT_RAD = THREE.MathUtils.degToRad(ELEV_DEFAULT_DEG);
 const ELEV_TOPDOWN_RAD = Math.PI / 2 - 0.008;
 const CAMERA_DIST = 31;
-const INITIAL_YAW = 0.22;
+const INITIAL_YAW = 0;
 
 export class DioramaRenderer {
   constructor(canvas, state, callbacks = {}) {
@@ -46,6 +46,7 @@ export class DioramaRenderer {
     this.targetElev = ELEV_DEFAULT_RAD;
     this.saved25dElev = ELEV_DEFAULT_RAD;
     this.topDownBlend = 0;
+    this.mechanicalReset = null;
 
     // Trauma-based smooth screen shake
     this.trauma = 0;
@@ -267,17 +268,79 @@ export class DioramaRenderer {
   }
 
   getCameraState() {
+    const shownElev = this.mechanicalReset ? this.cameraElev : this.targetElev;
     return {
       mode: this.cameraMode,
       yaw: this.cameraYaw,
       elev: this.cameraElev,
-      elevDeg: Math.round(THREE.MathUtils.radToDeg(this.targetElev)),
+      elevDeg: Math.round(THREE.MathUtils.radToDeg(shownElev)),
       lockedNorth: this.cameraMode === 'topdown',
     };
   }
 
+  cancelMechanicalReset() {
+    if (!this.mechanicalReset) return;
+    this.mechanicalReset = null;
+    this.targetYaw = this.cameraYaw;
+    if (this.cameraMode === '2.5d') {
+      this.targetElev = Math.max(ELEV_MIN_RAD, Math.min(ELEV_MAX_RAD, this.cameraElev));
+      this.saved25dYaw = this.targetYaw;
+      this.saved25dElev = this.targetElev;
+    }
+  }
+
+  resetToPrepDefault({ mechanical = true } = {}) {
+    const endYaw = Math.round(this.cameraYaw / (Math.PI * 2)) * Math.PI * 2;
+    const endElev = ELEV_DEFAULT_RAD;
+    const endFrustum = this.computeFrustumHalf(0);
+
+    const alreadyDefault =
+      this.cameraMode === '2.5d' &&
+      Math.abs(this.cameraYaw - endYaw) < 0.008 &&
+      Math.abs(this.cameraElev - endElev) < 0.004 &&
+      this.topDownBlend < 0.01;
+
+    this.cameraMode = '2.5d';
+    this.targetYaw = endYaw;
+    this.saved25dYaw = endYaw;
+    this.targetElev = endElev;
+    this.saved25dElev = endElev;
+    this.targetFrustumHalf = endFrustum;
+
+    if (alreadyDefault) {
+      this.mechanicalReset = null;
+      this.cameraYaw = endYaw;
+      this.cameraElev = endElev;
+      this.topDownBlend = 0;
+      this.frustumHalf = endFrustum;
+      this.applyFrustum();
+    } else if (mechanical) {
+      this.mechanicalReset = {
+        elapsed: 0,
+        duration: 1.35,
+        startYaw: this.cameraYaw,
+        endYaw,
+        startElev: this.cameraElev,
+        endElev,
+        startBlend: this.topDownBlend,
+        endBlend: 0,
+        startFrustum: this.frustumHalf,
+        endFrustum,
+      };
+    } else {
+      this.mechanicalReset = null;
+      this.cameraYaw = endYaw;
+      this.cameraElev = endElev;
+      this.topDownBlend = 0;
+      this.frustumHalf = endFrustum;
+      this.applyFrustum();
+    }
+    this.callbacks.onCameraChange?.(this.getCameraState());
+  }
+
   setElevationDeg(deg) {
     if (this.cameraMode === 'topdown') return;
+    this.cancelMechanicalReset();
     const clampedDeg = Math.max(ELEV_MIN_DEG, Math.min(ELEV_MAX_DEG, Number(deg) || ELEV_DEFAULT_DEG));
     this.targetElev = THREE.MathUtils.degToRad(clampedDeg);
     this.saved25dElev = this.targetElev;
@@ -286,6 +349,7 @@ export class DioramaRenderer {
 
   adjustElevation(deltaRad) {
     if (this.cameraMode === 'topdown') return;
+    this.cancelMechanicalReset();
     this.targetElev = Math.max(ELEV_MIN_RAD, Math.min(ELEV_MAX_RAD, this.targetElev + deltaRad));
     this.saved25dElev = this.targetElev;
     this.callbacks.onCameraChange?.(this.getCameraState());
@@ -294,6 +358,7 @@ export class DioramaRenderer {
   setCameraMode(mode) {
     const next = mode === 'topdown' ? 'topdown' : '2.5d';
     if (next === this.cameraMode) return;
+    this.cancelMechanicalReset();
     this.cameraMode = next;
     if (next === 'topdown') {
       this.saved25dYaw = this.targetYaw;
@@ -315,21 +380,46 @@ export class DioramaRenderer {
 
   rotateYaw(deltaRad) {
     if (this.cameraMode === 'topdown') return;
+    this.cancelMechanicalReset();
     this.targetYaw += deltaRad;
   }
 
   resetNorth() {
     if (this.cameraMode === 'topdown') return;
+    this.cancelMechanicalReset();
     this.targetYaw = Math.round(this.cameraYaw / (Math.PI * 2)) * Math.PI * 2;
   }
 
   updateCameraTransform(dt, instant = false) {
     const desiredBlend = this.cameraMode === 'topdown' ? 1 : 0;
     if (instant) {
+      this.mechanicalReset = null;
       this.cameraYaw = this.targetYaw;
       this.cameraElev = this.targetElev;
       this.topDownBlend = desiredBlend;
       this.frustumHalf = this.targetFrustumHalf;
+    } else if (this.mechanicalReset) {
+      const r = this.mechanicalReset;
+      r.elapsed += dt;
+      const t = Math.min(1, r.elapsed / r.duration);
+      // Cubic ease-in-out for deliberate mechanical return feel
+      const ease = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      this.cameraYaw = r.startYaw + (r.endYaw - r.startYaw) * ease;
+      this.cameraElev = r.startElev + (r.endElev - r.startElev) * ease;
+      this.topDownBlend = r.startBlend + (r.endBlend - r.startBlend) * ease;
+      const prevF = this.frustumHalf;
+      this.frustumHalf = r.startFrustum + (r.endFrustum - r.startFrustum) * ease;
+      if (Math.abs(this.frustumHalf - prevF) > 0.002) {
+        this.applyFrustum();
+      }
+      if (t >= 1) {
+        this.mechanicalReset = null;
+        this.cameraYaw = r.endYaw;
+        this.cameraElev = r.endElev;
+        this.topDownBlend = r.endBlend;
+        this.frustumHalf = r.endFrustum;
+        this.applyFrustum();
+      }
     } else {
       const k = 1 - Math.exp(-11 * dt);
       this.cameraYaw += (this.targetYaw - this.cameraYaw) * k;
@@ -965,6 +1055,7 @@ export class DioramaRenderer {
         const threshold = e.pointerType === 'touch' ? 10 : 8;
         if (!this.dragState.dragged && Math.hypot(dxTotal, dyTotal) > threshold) {
           if (this.cameraMode === '2.5d') {
+            this.cancelMechanicalReset();
             this.dragState.dragged = true;
             this.hoveredCell = null;
             this.syncPreview();

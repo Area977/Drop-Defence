@@ -30,6 +30,9 @@ let diorama;
 let hud;
 let timer;
 let activeDrag = null;
+let appScreen = 'title'; // 'title' | 'playing' | 'closed'
+let currentPreset = 'solo';
+let exitConfirmOpen = false;
 const heldKeys = new Set();
 
 function handleStartWave(isTimeout = false) {
@@ -52,7 +55,7 @@ function handleStartWave(isTimeout = false) {
 }
 
 function handleCellClick(col, row) {
-  if (state.phase === 'reward' || activeDrag) return;
+  if (appScreen !== 'playing' || state.phase === 'reward' || activeDrag) return;
   const existing = getTowerAtCell(state, col, row);
   state.selectedTowerId = existing ? existing.id : null;
   diorama.syncPreview();
@@ -80,7 +83,7 @@ function cancelActiveDrag() {
 }
 
 function startCardDrag(e, payload) {
-  if (!state || !diorama || !hud) return;
+  if (appScreen !== 'playing' || !state || !diorama || !hud) return;
   if (state.phase === 'reward' || state.phase === 'victory' || state.phase === 'defeat') return;
   if (payload.kind === 'block') {
     if (state.phase !== 'prep' || state.hand.length === 0) return;
@@ -191,18 +194,63 @@ function handleDragEnd(e) {
   hud.sync(null);
 }
 
-function boot(seed = Date.now() & 0xfffffff) {
+function boot({ preset = currentPreset, seed = Date.now() & 0xfffffff, screen = 'playing' } = {}) {
   if (diorama) diorama.dispose();
   if (timer) timer.dispose();
   activeDrag = null;
+  exitConfirmOpen = false;
+  currentPreset = preset === 'coop' ? 'coop' : 'solo';
+  appScreen = screen;
   heldKeys.clear();
 
-  state = createGameState({ preset: 'solo', seed });
+  state = createGameState({ preset: currentPreset, seed });
 
   const canvas = document.getElementById('game-canvas');
   const hudRoot = document.getElementById('hud-root');
 
   const actions = {
+    startGame: (mode) => {
+      const nextPreset = mode === 'coop' ? 'coop' : 'solo';
+      boot({ preset: nextPreset, screen: 'playing' });
+      if (nextPreset === 'coop') {
+        hud.showToast('已進入合作地圖（16×18 · 60s 備戰）', 'info');
+      }
+    },
+    returnToTitle: () => {
+      boot({ preset: 'solo', screen: 'title' });
+    },
+    requestExit: () => {
+      exitConfirmOpen = true;
+      hud.setExitConfirmVisible(true);
+    },
+    cancelExit: () => {
+      exitConfirmOpen = false;
+      hud.setExitConfirmVisible(false);
+    },
+    confirmExit: () => {
+      exitConfirmOpen = false;
+      appScreen = 'closed';
+      activeDrag = null;
+      if (timer) {
+        timer.dispose();
+        timer = null;
+      }
+      if (diorama) {
+        diorama.renderer.setAnimationLoop(null);
+        diorama.dispose();
+        diorama = null;
+      }
+      hud.setScreen('closed');
+      try {
+        window.open('', '_self')?.close();
+      } catch {}
+      try {
+        window.close();
+      } catch {}
+    },
+    reopenGame: () => {
+      boot({ preset: 'solo', screen: 'title' });
+    },
     toggleViewMode: () => {
       diorama.toggleCameraMode();
       sfx.rotate();
@@ -312,10 +360,11 @@ function boot(seed = Date.now() & 0xfffffff) {
       hud.setMuteIcon(next);
     },
     startWave: () => handleStartWave(false),
-    restart: () => boot(),
+    restart: () => boot({ preset: currentPreset, screen: 'playing' }),
   };
 
   hud = new HudController(hudRoot, state, actions);
+  hud.setScreen(appScreen);
 
   diorama = new DioramaRenderer(canvas, state, {
     getBlockPreview: (col, row, handIndex) => {
@@ -352,7 +401,7 @@ function boot(seed = Date.now() & 0xfffffff) {
     const dt = Math.min(Math.max(timer.getDelta(), 0), 0.1);
 
     // Smooth continuous Q/E horizontal rotation and W/S (or Up/Down) 45°-55° pitch adjustment in 2.5D mode
-    if (diorama.cameraMode === '2.5d') {
+    if (appScreen === 'playing' && diorama.cameraMode === '2.5d') {
       const rotSpeed = 1.65;
       const pitchSpeed = 0.35;
       if (heldKeys.has('q')) diorama.rotateYaw(-rotSpeed * dt);
@@ -361,35 +410,40 @@ function boot(seed = Date.now() & 0xfffffff) {
       if (heldKeys.has('s') || heldKeys.has('arrowdown')) diorama.adjustElevation(-pitchSpeed * dt);
     }
 
-    stepSimulation(state, dt);
-    const events = drainEvents(state);
-    if (events.length > 0) {
-      diorama.consumeEvents(events);
-      for (const ev of events) {
-        if (ev.type === 'tower_shot') sfx.shot();
-        else if (ev.type === 'enemy_killed') sfx.kill();
-        else if (ev.type === 'core_hit') sfx.coreHit();
-        else if (ev.type === 'splash_hit' && ev.kind === 'mortar') sfx.mortarBoom();
-        else if (ev.type === 'prep_timeout') {
-          sfx.waveStart();
-          hud.showToast('備戰時間到！自動進入下一波', 'warn');
-        } else if (ev.type === 'wave_cleared') {
-          sfx.waveClear();
-          hud.showToast(`第 ${ev.wave} 波守住！+${ev.bonus}g`, 'good');
-        } else if (ev.type === 'prep_started') {
-          hud.showToast(`重新抽取 ${ev.cards} 件方塊（限時 ${Math.round(ev.timer)} 秒）`, 'info');
-          diorama.syncPreview();
+    if (appScreen === 'playing') {
+      stepSimulation(state, dt);
+      const events = drainEvents(state);
+      if (events.length > 0) {
+        diorama.consumeEvents(events);
+        for (const ev of events) {
+          if (ev.type === 'tower_shot') sfx.shot();
+          else if (ev.type === 'enemy_killed') sfx.kill();
+          else if (ev.type === 'core_hit') sfx.coreHit();
+          else if (ev.type === 'splash_hit' && ev.kind === 'mortar') sfx.mortarBoom();
+          else if (ev.type === 'prep_timeout') {
+            sfx.waveStart();
+            hud.showToast('備戰時間到！自動進入下一波', 'warn');
+          } else if (ev.type === 'wave_cleared') {
+            sfx.waveClear();
+            hud.showToast(`第 ${ev.wave} 波守住！+${ev.bonus}g`, 'good');
+            // Smooth mechanical camera reset back to North 0° / 55° after defense ends
+            diorama.resetToPrepDefault({ mechanical: true });
+          } else if (ev.type === 'prep_started') {
+            hud.showToast(`重新抽取 ${ev.cards} 件方塊（限時 ${Math.round(ev.timer)} 秒）`, 'info');
+            diorama.resetToPrepDefault({ mechanical: true });
+            diorama.syncPreview();
+          }
         }
+        hud.sync(diorama.currentPreview);
+      } else if (state.phase === 'prep' || state.phase === 'reward') {
+        hud.syncTimerOnly();
       }
-      hud.sync(diorama.currentPreview);
-    } else if (state.phase === 'prep' || state.phase === 'reward') {
-      hud.syncTimerOnly();
-    }
 
-    hudAccum += dt;
-    if (hudAccum >= 0.2) {
-      hudAccum = 0;
-      if (state.phase === 'combat') hud.sync(diorama.currentPreview);
+      hudAccum += dt;
+      if (hudAccum >= 0.2) {
+        hudAccum = 0;
+        if (state.phase === 'combat') hud.sync(diorama.currentPreview);
+      }
     }
 
     diorama.update(dt, timer.getElapsed());
@@ -403,6 +457,14 @@ window.addEventListener('pointercancel', handleDragEnd);
 window.addEventListener('keydown', (e) => {
   if (!state || !diorama) return;
   const k = e.key.toLowerCase();
+
+  if (appScreen !== 'playing') {
+    if (k === 'escape' && exitConfirmOpen) {
+      window.ddApp?.actions.cancelExit();
+    }
+    return;
+  }
+
   heldKeys.add(k);
 
   if (state.phase === 'reward') {
@@ -450,7 +512,7 @@ window.addEventListener('blur', () => {
 });
 
 try {
-  boot();
+  boot({ preset: 'solo', screen: 'title' });
 } catch (err) {
   const banner = document.getElementById('error-banner');
   if (banner) {

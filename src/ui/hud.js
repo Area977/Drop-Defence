@@ -15,28 +15,28 @@ import {
   getWaveEnemyCounts,
 } from '../core/sim.js';
 
-function makeMiniShapeSvg(shapeId) {
+function makeMiniShapeSvg(shapeId, rotation = 0) {
   const def = TETROMINOES[shapeId];
   if (!def) return '';
-  // Always render card icon in canonical unrotated orientation (0) so pressing R never spins the dock!
-  const pts = rotateOffsets(def.cells, 0);
+  const pts = rotateOffsets(def.cells, rotation);
   let maxX = 0;
   let maxY = 0;
   for (const [x, y] of pts) {
     if (x > maxX) maxX = x;
     if (y > maxY) maxY = y;
   }
-  const sz = 11;
+  const maxDim = Math.max(maxX + 1, maxY + 1);
+  const sz = maxDim >= 4 ? 8.5 : 10.5;
   const pad = 2;
   const w = (maxX + 1) * sz + pad * 2;
   const h = (maxY + 1) * sz + pad * 2;
   const rects = pts
     .map(
       ([x, y]) =>
-        `<rect x="${pad + x * sz}" y="${pad + y * sz}" width="${sz - 1.5}" height="${sz - 1.5}" rx="1.8" fill="${def.color}" stroke="${def.baseColor || '#151c2e'}" stroke-width="1.2"/>`
+        `<rect x="${pad + x * sz}" y="${pad + y * sz}" width="${sz - 1.4}" height="${sz - 1.4}" rx="1.6" fill="${def.color}" stroke="${def.baseColor || '#151c2e'}" stroke-width="1.15"/>`
     )
     .join('');
-  return `<svg viewBox="0 0 ${w} ${h}" width="${Math.min(46, w)}" height="${Math.min(36, h)}" aria-hidden="true">${rects}</svg>`;
+  return `<svg viewBox="0 0 ${w} ${h}" width="${Math.min(44, w)}" height="${Math.min(38, h)}" aria-hidden="true">${rects}</svg>`;
 }
 
 function makeTowerIconSvg(towerKey) {
@@ -137,8 +137,8 @@ export class HudController {
         <div class="hud-group">
           <button class="hud-btn view-toggle-btn" id="btn-view-mode" title="切換 2.5D / 北上俯瞰 (V)">🎥 2.5D</button>
           <div class="elev-pill" id="elev-pill" title="調整仰角 (45°–55°)">
-            <label for="slider-elev">📐 <span id="hud-elev">50°</span></label>
-            <input id="slider-elev" type="range" min="45" max="55" step="1" value="50" />
+            <label for="slider-elev">📐 <span id="hud-elev">55°</span></label>
+            <input id="slider-elev" type="range" min="45" max="55" step="1" value="55" />
           </div>
           <button class="hud-btn" id="btn-cam-l" title="鏡頭左轉 (Q)">⟲ Q</button>
           <button class="hud-btn compass-btn" id="btn-compass" title="點擊回正北方">
@@ -185,7 +185,42 @@ export class HudController {
         <div class="overlay-card">
           <h2 id="overlay-title"></h2>
           <p id="overlay-sub"></p>
-          <button class="cta-btn" id="btn-restart">再戰一局</button>
+          <div class="overlay-actions">
+            <button class="cta-btn" id="btn-restart">再戰一局</button>
+            <button class="hud-btn" id="btn-return-title">🏠 返回主選單</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="start-screen" class="title-overlay">
+        <div class="title-card">
+          <span class="title-badge">v3.0 M2</span>
+          <h1>Drop Defence</h1>
+          <p class="title-sub">2.5D 室外童話風迷宮築城 × Roguelite 塔防</p>
+          <div class="title-menu">
+            <button class="menu-btn primary" id="btn-start-solo">⚔️ 單人遊戲</button>
+            <button class="menu-btn secondary" id="btn-start-coop">🤝 合作</button>
+            <button class="menu-btn danger" id="btn-start-exit">🚪 離開遊戲</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="exit-confirm-modal" class="hud-overlay exit-confirm-overlay hidden">
+        <div class="overlay-card">
+          <h2>離開遊戲</h2>
+          <p>確定要關閉並離開遊戲嗎？</p>
+          <div class="overlay-actions">
+            <button class="cta-btn exit-btn-yes" id="btn-exit-yes">是</button>
+            <button class="hud-btn exit-btn-no" id="btn-exit-no">否</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="closed-screen" class="title-overlay hidden">
+        <div class="title-card">
+          <h1>遊戲已關閉</h1>
+          <p class="title-sub">您可以安全關閉此瀏覽器分頁。</p>
+          <button class="menu-btn primary" id="btn-reopen-game">重新開啟遊戲</button>
         </div>
       </div>
 
@@ -260,6 +295,9 @@ export class HudController {
     this.$overlay = this.root.querySelector('#hud-overlay');
     this.$overlayTitle = this.root.querySelector('#overlay-title');
     this.$overlaySub = this.root.querySelector('#overlay-sub');
+    this.$startScreen = this.root.querySelector('#start-screen');
+    this.$exitModal = this.root.querySelector('#exit-confirm-modal');
+    this.$closedScreen = this.root.querySelector('#closed-screen');
 
     this.$viewBtn.addEventListener('click', () => this.actions.toggleViewMode());
     this.$elevSlider.addEventListener('input', (e) => this.actions.setElevationDeg(Number(e.target.value)));
@@ -275,8 +313,29 @@ export class HudController {
     this.$trayClose.addEventListener('click', () => this.setOpenTab(null));
     this.$btnWave.addEventListener('click', () => this.actions.startWave());
     this.root.querySelector('#btn-restart').addEventListener('click', () => this.actions.restart());
+    this.root.querySelector('#btn-return-title').addEventListener('click', () => this.actions.returnToTitle());
+    this.root.querySelector('#btn-start-solo').addEventListener('click', () => this.actions.startGame('solo'));
+    this.root.querySelector('#btn-start-coop').addEventListener('click', () => this.actions.startGame('coop'));
+    this.root.querySelector('#btn-start-exit').addEventListener('click', () => this.actions.requestExit());
+    this.root.querySelector('#btn-exit-yes').addEventListener('click', () => this.actions.confirmExit());
+    this.root.querySelector('#btn-exit-no').addEventListener('click', () => this.actions.cancelExit());
+    this.root.querySelector('#btn-reopen-game').addEventListener('click', () => this.actions.reopenGame());
 
     this.sync();
+  }
+
+  setScreen(screen) {
+    const isPlaying = screen === 'playing';
+    this.root.classList.toggle('hud-screen-hidden', !isPlaying);
+    this.$startScreen.classList.toggle('hidden', screen !== 'title');
+    this.$closedScreen.classList.toggle('hidden', screen !== 'closed');
+    if (screen !== 'title') {
+      this.$exitModal.classList.add('hidden');
+    }
+  }
+
+  setExitConfirmVisible(visible) {
+    this.$exitModal.classList.toggle('hidden', !visible);
   }
 
   getCancelZoneRect() {
@@ -374,7 +433,7 @@ export class HudController {
     const trayKey =
       this.openTab === 'tower'
         ? `tower|${s.gold}|${s.phase}`
-        : `block|${s.phase}|${s.hand.map((c) => c.uid).join(',')}`;
+        : `block|${s.phase}|${s.rotation}|${s.hand.map((c) => c.uid).join(',')}`;
     if (trayKey === this.lastTrayKey) return;
     this.lastTrayKey = trayKey;
 
@@ -395,7 +454,7 @@ export class HudController {
             const label = def?.label || card.shapeId;
             return `
               <button type="button" class="tray-card" data-drag-block="${idx}" title="拖曳 ${label} 至空地放置（拖曳時按 R 可旋轉）">
-                <span class="tc-icon">${makeMiniShapeSvg(card.shapeId)}</span>
+                <span class="tc-icon">${makeMiniShapeSvg(card.shapeId, s.rotation)}</span>
                 <span class="tc-name">${label}</span>
               </button>`;
           })
