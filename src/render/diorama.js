@@ -1,16 +1,19 @@
-// Drop Defence v3.0 — Three.js r187 Outdoor Storybook 2.5D Low-Poly renderer (M1.3)
+// Drop Defence v3.0 — Three.js r187 Outdoor Storybook 2.5D Low-Poly renderer (M2)
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { CELL, TETROMINOES, TOWERS } from '../core/constants.js';
 import { cellIndex } from '../core/pathfinding.js';
+import { computeTowerStats } from '../core/sim.js';
 import { buildOutdoorEnvironment } from './environment.js';
 import {
   WALL_HEIGHT,
-  createArrowTowerMesh,
   createCastleCoreMesh,
   createEnemyMesh,
+  createImpactRingMesh,
   createSpawnPortalMesh,
+  createTowerMesh,
   createWallBlockMesh,
+  updateTowerVisuals,
 } from './meshes.js';
 import { FiberPathLayer } from './pathRibbon.js';
 
@@ -60,6 +63,8 @@ export class DioramaRenderer {
     this.enemyMeshes = new Map();
     this.projectileMeshes = new Map();
     this.particles = [];
+    this.rings = [];
+    this.arcs = [];
     this.portalRings = [];
 
     this.initScene();
@@ -225,8 +230,12 @@ export class DioramaRenderer {
     );
 
     this.previewBoxGeo = new THREE.BoxGeometry(0.92, WALL_HEIGHT, 0.92);
+    this.padGeo = new THREE.BoxGeometry(0.92, 0.08, 0.92);
     this.projGeo = new THREE.SphereGeometry(0.11, 8, 6);
+    this.mortarShellGeo = new THREE.SphereGeometry(0.19, 10, 8);
     this.particleGeo = new THREE.BoxGeometry(0.12, 0.12, 0.12);
+    this.tmpColor = new THREE.Color();
+    this.tmpTintColor = new THREE.Color();
 
     this.raycaster = new THREE.Raycaster();
     this.pointerNdc = new THREE.Vector2();
@@ -424,10 +433,24 @@ export class DioramaRenderer {
     this.activePathLayer.resetOpacity();
     this.hideRange();
 
+    const selectedTower =
+      this.state.selectedTowerId != null
+        ? this.state.towers.find((t) => t.id === this.state.selectedTowerId)
+        : null;
+
     const anchor = this.selectedCell || this.hoveredCell;
     if (!anchor) {
       this.currentPreview = null;
       this.previewTowerInfo = null;
+      if (selectedTower) {
+        const sStats = computeTowerStats(this.state, selectedTower);
+        this.showRangeAt(
+          selectedTower.centerX ?? selectedTower.col,
+          selectedTower.centerZ ?? selectedTower.row,
+          sStats.range,
+          true
+        );
+      }
       this.callbacks.onPreviewChange?.(null);
       return;
     }
@@ -440,8 +463,15 @@ export class DioramaRenderer {
     if (this.state.tool === 'block') {
       if (this.state.phase !== 'prep' || this.state.hand.length === 0) {
         this.currentPreview = null;
-        if (existingTower) {
-          this.showRangeAt(existingTower.col, existingTower.row, existingTower.range, true);
+        const rangeTarget = existingTower || selectedTower;
+        if (rangeTarget) {
+          const rStats = computeTowerStats(this.state, rangeTarget);
+          this.showRangeAt(
+            rangeTarget.centerX ?? rangeTarget.col,
+            rangeTarget.centerZ ?? rangeTarget.row,
+            rStats.range,
+            true
+          );
         }
         this.callbacks.onPreviewChange?.(null);
         return;
@@ -449,8 +479,15 @@ export class DioramaRenderer {
       const preview = this.callbacks.getBlockPreview?.(anchor.col, anchor.row);
       this.currentPreview = preview;
       if (!preview || !preview.cells || preview.cells.length === 0) {
-        if (existingTower) {
-          this.showRangeAt(existingTower.col, existingTower.row, existingTower.range, true);
+        const rangeTarget = existingTower || selectedTower;
+        if (rangeTarget) {
+          const rStats = computeTowerStats(this.state, rangeTarget);
+          this.showRangeAt(
+            rangeTarget.centerX ?? rangeTarget.col,
+            rangeTarget.centerZ ?? rangeTarget.row,
+            rStats.range,
+            true
+          );
         }
         this.callbacks.onPreviewChange?.(preview || null);
         return;
@@ -480,28 +517,61 @@ export class DioramaRenderer {
       }
       this.callbacks.onPreviewChange?.(preview);
     } else {
-      // Tower tool: inspect existing tower range OR preview new tower placement
+      // Tower tool: inspect existing tower range OR preview new 1x1 / 2x2 tower placement
       const check = this.callbacks.getTowerPreview?.(anchor.col, anchor.row);
       this.previewTowerInfo = check;
-      const isWall = this.state.grid[hoverIdx] === CELL.WALL;
       const def = TOWERS[this.state.selectedTowerType] || TOWERS.arrow;
 
       if (existingTower) {
-        this.showRangeAt(existingTower.col, existingTower.row, existingTower.range, true);
+        const eStats = computeTowerStats(this.state, existingTower);
+        this.showRangeAt(
+          existingTower.centerX ?? existingTower.col,
+          existingTower.centerZ ?? existingTower.row,
+          eStats.range,
+          true
+        );
       } else {
-        const y = isWall ? WALL_HEIGHT + 0.06 : 0.04;
+        const footprint = def.footprint || 1;
+        const cells = check?.cells || [{ col: anchor.col, row: anchor.row }];
+        const cx = check?.centerX ?? anchor.col + (footprint - 1) * 0.5;
+        const cz = check?.centerZ ?? anchor.row + (footprint - 1) * 0.5;
+        const padMat = new THREE.MeshBasicMaterial({
+          color: check?.ok ? 0x16a8ff : 0xff3b52,
+          transparent: true,
+          opacity: 0.45,
+          depthWrite: false,
+        });
+        for (const c of cells) {
+          if (c.col < 0 || c.col >= this.state.cols || c.row < 0 || c.row >= this.state.rows) continue;
+          const isCellWall = this.state.grid[cellIndex(c.col, c.row, this.state.cols)] === CELL.WALL;
+          const pad = new THREE.Mesh(this.padGeo, padMat);
+          pad.position.copy(this.gridToWorld(c.col, c.row, isCellWall ? WALL_HEIGHT + 0.06 : 0.06));
+          this.previewGroup.add(pad);
+        }
+
+        const allWalls = cells.every(
+          (c) =>
+            c.col >= 0 &&
+            c.col < this.state.cols &&
+            c.row >= 0 &&
+            c.row < this.state.rows &&
+            this.state.grid[cellIndex(c.col, c.row, this.state.cols)] === CELL.WALL
+        );
+        const y = allWalls ? WALL_HEIGHT + 0.08 : 0.06;
+        const ghostR = footprint > 1 ? 0.58 : 0.28;
         const ghost = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.28, 0.36, 0.65, 8),
+          new THREE.CylinderGeometry(ghostR, ghostR * 1.24, footprint > 1 ? 0.85 : 0.65, 10),
           new THREE.MeshBasicMaterial({
-            color: check?.ok ? 0x16a8ff : 0xff3b52,
+            color: check?.ok ? def.color : 0xff3b52,
             transparent: true,
-            opacity: 0.68,
+            opacity: 0.72,
             depthWrite: false,
           })
         );
-        ghost.position.copy(this.gridToWorld(anchor.col, anchor.row, y + 0.32));
+        ghost.position.copy(this.gridToWorld(cx, cz, y + 0.34));
         this.previewGroup.add(ghost);
-        this.showRangeAt(anchor.col, anchor.row, def.range, !!check?.ok);
+        const previewRange = def.range + (this.state.modifiers?.rangeBonus || 0);
+        this.showRangeAt(cx, cz, previewRange, !!check?.ok);
       }
       this.callbacks.onPreviewChange?.(null);
     }
@@ -509,11 +579,50 @@ export class DioramaRenderer {
 
   ensureTowerMesh(tower) {
     if (this.towerMeshes.has(tower.id)) return this.towerMeshes.get(tower.id);
-    const entry = createArrowTowerMesh();
-    entry.group.position.copy(this.gridToWorld(tower.col, tower.row, tower.elevation));
+    const entry = createTowerMesh(tower);
+    entry.group.position.copy(
+      this.gridToWorld(tower.centerX ?? tower.col, tower.centerZ ?? tower.row, tower.elevation)
+    );
     this.towerGroup.add(entry.group);
     this.towerMeshes.set(tower.id, entry);
     return entry;
+  }
+
+  removeTowerMesh(towerId) {
+    const entry = this.towerMeshes.get(towerId);
+    if (!entry) return;
+    this.towerGroup.remove(entry.group);
+    entry.group.traverse((obj) => {
+      if (obj.geometry) obj.geometry.dispose();
+      if (obj.material) {
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+        else obj.material.dispose();
+      }
+    });
+    this.towerMeshes.delete(towerId);
+  }
+
+  spawnRing(gx, gz, maxRadius, colorHex, duration = 0.36) {
+    const mesh = createImpactRingMesh(colorHex);
+    mesh.position.copy(this.gridToWorld(gx, gz, 0.08));
+    mesh.scale.set(0.2, 1, 0.2);
+    this.fxGroup.add(mesh);
+    this.rings.push({
+      mesh,
+      maxRadius: Math.max(0.5, maxRadius),
+      life: duration,
+      maxLife: duration,
+    });
+  }
+
+  spawnChainArc(points) {
+    if (!points || points.length < 2) return;
+    const verts = points.map((pt) => this.gridToWorld(pt.x, pt.z, 0.52));
+    const geo = new THREE.BufferGeometry().setFromPoints(verts);
+    const mat = new THREE.LineBasicMaterial({ color: 0x45e6ff, transparent: true, opacity: 1 });
+    const line = new THREE.Line(geo, mat);
+    this.fxGroup.add(line);
+    this.arcs.push({ line, life: 0.16, maxLife: 0.16 });
   }
 
   ensureEnemyMesh(enemy) {
@@ -557,12 +666,57 @@ export class DioramaRenderer {
         this.syncPreview();
       } else if (ev.type === 'tower_placed') {
         this.ensureTowerMesh(ev.tower);
-        const p = this.gridToWorld(ev.tower.col, ev.tower.row, ev.tower.elevation + 0.4);
-        this.spawnBurst(p.x, p.y, p.z, 0x45d8ff, 8);
+        const p = this.gridToWorld(
+          ev.tower.centerX ?? ev.tower.col,
+          ev.tower.centerZ ?? ev.tower.row,
+          ev.tower.elevation + 0.4
+        );
+        this.spawnBurst(p.x, p.y, p.z, 0x45d8ff, ev.tower.footprint > 1 ? 14 : 8);
         this.syncPreview();
+      } else if (ev.type === 'tower_upgraded') {
+        const entry = this.ensureTowerMesh(ev.tower);
+        updateTowerVisuals(entry, ev.tower);
+        const p = this.gridToWorld(
+          ev.tower.centerX ?? ev.tower.col,
+          ev.tower.centerZ ?? ev.tower.row,
+          ev.tower.elevation + 0.6
+        );
+        this.spawnBurst(p.x, p.y, p.z, 0xffd24a, 12);
+        this.syncPreview();
+      } else if (ev.type === 'tower_rune_changed') {
+        const entry = this.ensureTowerMesh(ev.tower);
+        updateTowerVisuals(entry, ev.tower);
+        const p = this.gridToWorld(
+          ev.tower.centerX ?? ev.tower.col,
+          ev.tower.centerZ ?? ev.tower.row,
+          ev.tower.elevation + 0.85
+        );
+        this.spawnBurst(p.x, p.y, p.z, 0x6ef0ff, 10);
+        this.syncPreview();
+      } else if (ev.type === 'tower_sold') {
+        this.removeTowerMesh(ev.towerId);
+        const p = this.gridToWorld(ev.centerX, ev.centerZ, WALL_HEIGHT + 0.35);
+        this.spawnBurst(p.x, p.y, p.z, 0xffe066, 12);
+        this.syncPreview();
+      } else if (ev.type === 'splash_hit') {
+        const colorHex =
+          ev.kind === 'frost' ? 0x6ce5ff : ev.kind === 'flame' ? 0xff7838 : 0xffb84d;
+        this.spawnRing(ev.x, ev.z, ev.radius, colorHex, ev.kind === 'mortar' ? 0.44 : 0.3);
+        const p = this.gridToWorld(ev.x, ev.z, 0.25);
+        this.spawnBurst(p.x, p.y, p.z, colorHex, ev.kind === 'mortar' ? 14 : 6);
+        if (ev.kind === 'mortar') {
+          this.trauma = Math.min(1, this.trauma + 0.16);
+        }
+      } else if (ev.type === 'chain_arc') {
+        this.spawnChainArc(ev.points);
+      } else if (ev.type === 'enemy_heal') {
+        this.spawnRing(ev.x, ev.z, ev.radius, 0x2ad69f, 0.48);
+      } else if (ev.type === 'enemy_split') {
+        const p = this.gridToWorld(ev.x, ev.z, 0.3);
+        this.spawnBurst(p.x, p.y, p.z, 0x7df056, 10);
       } else if (ev.type === 'enemy_killed') {
         const p = this.gridToWorld(ev.enemy.x, ev.enemy.z, 0.35);
-        this.spawnBurst(p.x, p.y, p.z, ev.enemy.color, 10);
+        this.spawnBurst(p.x, p.y, p.z, ev.enemy.color, ev.enemy.isBoss ? 24 : 10);
       } else if (ev.type === 'core_hit') {
         this.trauma = Math.min(1, this.trauma + 0.55);
         this.gateFlash = 1.0;
@@ -610,22 +764,36 @@ export class DioramaRenderer {
       }
     }
 
-    // Sync towers + banner flutter
+    // Sync towers + banner flutter + level/rune accents
     for (const t of this.state.towers) {
       const entry = this.ensureTowerMesh(t);
       entry.turret.rotation.y = t.angle;
-      entry.bow.position.z = -t.recoil * 0.12;
+      entry.bow.position.z = t.type === 'mortar' ? -t.recoil * 0.16 : -t.recoil * 0.12;
       if (entry.flag) {
         entry.flag.rotation.y = Math.sin(elapsed * 3.6 + t.id) * 0.18;
       }
+      if (entry.spinner) {
+        entry.spinner.rotation.y = elapsed * 2.1 + t.id;
+      }
+      if (entry.spinnerB) {
+        entry.spinnerB.rotation.z = -elapsed * 2.5 + t.id;
+      }
+      if (entry.flameMesh) {
+        const f = 1 + Math.sin(elapsed * 14 + t.id * 2.3) * 0.1;
+        entry.flameMesh.scale.set(f, 0.94 + (f - 1) * 1.8, f);
+      }
+      if (entry.runeOrb && entry.runeOrb.visible) {
+        entry.runeOrb.rotation.y = elapsed * 3.0 + t.id;
+        entry.runeOrb.position.y = (t.type === 'mortar' ? 1.38 : 1.08) + Math.sin(elapsed * 4.2 + t.id) * 0.08;
+      }
     }
 
-    // Sync enemies + facing heading
+    // Sync enemies + facing heading + status tinting
     const liveEnemyIds = new Set();
     for (const e of this.state.enemies) {
       liveEnemyIds.add(e.id);
       const entry = this.ensureEnemyMesh(e);
-      const bounce = Math.abs(Math.sin(e.travelled * 4.6)) * 0.075;
+      const bounce = Math.abs(Math.sin(e.travelled * 4.6)) * (e.isBoss ? 0.05 : 0.075);
       entry.group.position.copy(this.gridToWorld(e.x, e.z, bounce));
       entry.bodyGroup.rotation.y = e.heading ?? 0;
       entry.hpBarGroup.quaternion.copy(this.camera.quaternion);
@@ -634,9 +802,24 @@ export class DioramaRenderer {
       entry.hpFill.position.x = -(1 - ratio) * 0.31;
       entry.hpFill.material.color.setHex(ratio > 0.5 ? 0x45f086 : ratio > 0.25 ? 0xf5c842 : 0xff4c5e);
 
+      const isSlowed = e.slowTimer > 0;
+      const isBurning = e.burnTimer > 0;
       for (let mIdx = 0; mIdx < entry.tintMaterials.length; mIdx++) {
         if (e.hitFlash > 0) {
           entry.tintMaterials[mIdx].color.setHex(0xffffff);
+        } else if (isSlowed && isBurning) {
+          this.tmpTintColor.setHex(0xffb36b);
+          this.tmpColor.copy(entry.baseColors[mIdx]).lerp(this.tmpTintColor, 0.35);
+          entry.tintMaterials[mIdx].color.copy(this.tmpColor);
+        } else if (isSlowed) {
+          this.tmpTintColor.setHex(0x7be0ff);
+          this.tmpColor.copy(entry.baseColors[mIdx]).lerp(this.tmpTintColor, 0.45);
+          entry.tintMaterials[mIdx].color.copy(this.tmpColor);
+        } else if (isBurning) {
+          const pulse = 0.28 + Math.sin(elapsed * 16 + e.id) * 0.14;
+          this.tmpTintColor.setHex(0xff7838);
+          this.tmpColor.copy(entry.baseColors[mIdx]).lerp(this.tmpTintColor, pulse);
+          entry.tintMaterials[mIdx].color.copy(this.tmpColor);
         } else {
           entry.tintMaterials[mIdx].color.copy(entry.baseColors[mIdx]);
         }
@@ -650,15 +833,26 @@ export class DioramaRenderer {
       }
     }
 
-    // Sync projectiles
+    // Sync projectiles styled by tower type
     const liveProjIds = new Set();
     for (const p of this.state.projectiles) {
       liveProjIds.add(p.id);
       let m = this.projectileMeshes.get(p.id);
       if (!m) {
+        const isMortar = p.towerType === 'mortar';
+        const projColor =
+          p.towerType === 'frost'
+            ? 0x7be8ff
+            : p.towerType === 'flame'
+              ? 0xff7838
+              : p.towerType === 'arcane'
+                ? 0xc482ff
+                : isMortar
+                  ? 0x2e313d
+                  : 0x0ea5e9;
         m = new THREE.Mesh(
-          this.projGeo,
-          new THREE.MeshBasicMaterial({ color: 0x0ea5e9 })
+          isMortar ? this.mortarShellGeo : this.projGeo,
+          new THREE.MeshBasicMaterial({ color: projColor })
         );
         this.projectileMeshes.set(p.id, m);
         this.projGroup.add(m);
@@ -668,8 +862,40 @@ export class DioramaRenderer {
     for (const [id, m] of this.projectileMeshes.entries()) {
       if (!liveProjIds.has(id)) {
         this.projGroup.remove(m);
+        if (m.material) m.material.dispose();
         this.projectileMeshes.delete(id);
       }
+    }
+
+    // Animate impact shockwave rings
+    for (let i = this.rings.length - 1; i >= 0; i--) {
+      const r = this.rings[i];
+      r.life -= dt;
+      if (r.life <= 0) {
+        this.fxGroup.remove(r.mesh);
+        r.mesh.geometry.dispose();
+        r.mesh.material.dispose();
+        this.rings.splice(i, 1);
+        continue;
+      }
+      const prog = 1 - r.life / r.maxLife;
+      const rad = 0.25 + (r.maxRadius - 0.25) * (1 - (1 - prog) * (1 - prog));
+      r.mesh.scale.set(rad, 1, rad);
+      r.mesh.material.opacity = (1 - prog) * 0.85;
+    }
+
+    // Animate chain lightning arcs
+    for (let i = this.arcs.length - 1; i >= 0; i--) {
+      const a = this.arcs[i];
+      a.life -= dt;
+      if (a.life <= 0) {
+        this.fxGroup.remove(a.line);
+        a.line.geometry.dispose();
+        a.line.material.dispose();
+        this.arcs.splice(i, 1);
+        continue;
+      }
+      a.line.material.opacity = a.life / a.maxLife;
     }
 
     // Update particles
@@ -834,6 +1060,18 @@ export class DioramaRenderer {
     this.canvas.removeEventListener('pointerup', this.onPointerUp);
     this.canvas.removeEventListener('pointercancel', this.onPointerUp);
     this.canvas.removeEventListener('pointerleave', this.onPointerLeave);
+    for (const r of this.rings) {
+      this.fxGroup.remove(r.mesh);
+      r.mesh.geometry.dispose();
+      r.mesh.material.dispose();
+    }
+    this.rings = [];
+    for (const a of this.arcs) {
+      this.fxGroup.remove(a.line);
+      a.line.geometry.dispose();
+      a.line.material.dispose();
+    }
+    this.arcs = [];
     this.activePathLayer.dispose();
     this.previewPathLayer.dispose();
     if (this.envTex) this.envTex.dispose();

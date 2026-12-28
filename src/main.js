@@ -1,18 +1,27 @@
-// Drop Defence v3.0 — M1.3 Outdoor Storybook entry point
+// Drop Defence v3.0 — M2 Towers, Runes, 3-Pick-1 Rewards & 12 Waves entry point
 import * as THREE from 'three';
+import { RUNES, TARGETING_LABELS, TOWER_KEYS } from './core/constants.js';
 import {
+  canPlaceTower,
   createGameState,
+  cycleTowerTargeting,
   drainEvents,
+  getTowerAtCell,
+  pickReward,
   placeSelectedBlock,
   placeTower,
   previewSelectedBlock,
-  canPlaceTower,
   rotateSelection,
   selectHandCard,
+  sellTower,
+  setSelectedTowerType,
   setTool,
+  socketRune,
   startNextWave,
   stepSimulation,
   toggleSpeed,
+  unsocketRune,
+  upgradeTower,
 } from './core/sim.js';
 import { DioramaRenderer } from './render/diorama.js';
 import { HudController } from './ui/hud.js';
@@ -24,7 +33,39 @@ let hud;
 let timer;
 const heldKeys = new Set();
 
+function handleStartWave(isTimeout = false) {
+  const res = startNextWave(state, { isTimeout });
+  if (res.ok) {
+    if (res.isBossWave) sfx.bossAlert();
+    else sfx.waveStart();
+    diorama.syncPreview();
+    const discardNote = res.discarded > 0 ? `（已銷毀 ${res.discarded} 件未用方塊）` : '';
+    const bonusNote = res.earlyBonus > 0 ? ` · 提早獎勵 +${res.earlyBonus}g` : '';
+    const bossNote = res.isBossWave ? ' · ⚠️ BOSS 來襲！' : '';
+    hud.showToast(
+      `第 ${state.waveIndex + 1} 波來襲！共 ${res.totalEnemies} 隻怪物${bonusNote}${discardNote}${bossNote}`,
+      res.isBossWave ? 'warn' : 'info'
+    );
+  }
+  hud.sync(diorama.currentPreview);
+}
+
 function handleActionAt(col, row) {
+  if (state.phase === 'reward') return;
+
+  // Clicking an existing tower opens its Inspector when using tower tool, during combat, or when hand is empty
+  const existing = getTowerAtCell(state, col, row);
+  if (existing && (state.tool === 'tower' || state.phase === 'combat' || state.hand.length === 0)) {
+    state.selectedTowerId = existing.id;
+    diorama.clearSelection();
+    diorama.syncPreview();
+    hud.showConfirmButton(false);
+    hud.sync(null);
+    return;
+  }
+
+  state.selectedTowerId = null;
+
   if (state.tool === 'block') {
     const res = placeSelectedBlock(state, col, row);
     if (res.ok) {
@@ -32,7 +73,7 @@ function handleActionAt(col, row) {
       if (res.delta > 0) {
         hud.showToast(`路徑延長 +${res.delta} 格！（餘 ${res.remaining} 件）`, 'good');
       } else if (res.remaining === 0) {
-        hud.showToast('本回合 3 件方塊已用完，可架塔或開波', 'info');
+        hud.showToast('本回合方塊已用完，可架塔或點擊下一波', 'info');
       }
       diorama.clearSelection();
       hud.showConfirmButton(false);
@@ -95,10 +136,83 @@ function boot(seed = Date.now() & 0xfffffff) {
       diorama.syncPreview();
       hud.sync(diorama.currentPreview);
     },
+    selectTowerType: (type) => {
+      setSelectedTowerType(state, type);
+      sfx.rotate();
+      diorama.syncPreview();
+      hud.sync(null);
+    },
     setTool: (tool) => {
       setTool(state, tool);
       diorama.clearSelection();
       hud.showConfirmButton(false);
+      hud.sync(null);
+    },
+    closeInspector: () => {
+      state.selectedTowerId = null;
+      diorama.syncPreview();
+      hud.sync(null);
+    },
+    upgradeSelectedTower: () => {
+      if (state.selectedTowerId == null) return;
+      const res = upgradeTower(state, state.selectedTowerId);
+      if (res.ok) {
+        sfx.upgrade();
+        hud.showToast(`升級至 Lv.${res.tower.level}（-${res.cost}g）`, 'good');
+      } else {
+        sfx.blockInvalid();
+        hud.showToast(res.reason || '無法升級', 'warn');
+      }
+      hud.sync(null);
+    },
+    sellSelectedTower: () => {
+      if (state.selectedTowerId == null) return;
+      const res = sellTower(state, state.selectedTowerId);
+      if (res.ok) {
+        sfx.sell();
+        const runeNote = res.returnedRune ? `（已返還 ${RUNES[res.returnedRune.runeId]?.name || '符文'}）` : '';
+        hud.showToast(`已出售防禦塔 +${res.refund}g${runeNote}`, 'info');
+        diorama.syncPreview();
+      }
+      hud.sync(null);
+    },
+    cycleSelectedTargeting: () => {
+      if (state.selectedTowerId == null) return;
+      const res = cycleTowerTargeting(state, state.selectedTowerId);
+      if (res.ok) {
+        sfx.rotate();
+        hud.showToast(`目標模式：${TARGETING_LABELS[res.targeting]}`, 'info');
+      }
+      hud.sync(null);
+    },
+    socketSelectedRune: (runeUid) => {
+      if (state.selectedTowerId == null) return;
+      const res = socketRune(state, state.selectedTowerId, runeUid);
+      if (res.ok) {
+        sfx.runeSocket();
+        hud.showToast(`已鑲嵌 ${RUNES[res.rune.runeId]?.name || '符文'}`, 'good');
+      } else {
+        sfx.blockInvalid();
+        hud.showToast(res.reason || '無法鑲嵌', 'warn');
+      }
+      hud.sync(null);
+    },
+    unsocketSelectedRune: () => {
+      if (state.selectedTowerId == null) return;
+      const res = unsocketRune(state, state.selectedTowerId);
+      if (res.ok) {
+        sfx.rotate();
+        hud.showToast(`已卸下 ${RUNES[res.rune.runeId]?.name || '符文'}`, 'info');
+      }
+      hud.sync(null);
+    },
+    pickReward: (idx) => {
+      const res = pickReward(state, idx);
+      if (res.ok) {
+        sfx.rewardPick();
+        hud.showToast(`獲得獎勵：${res.reward.title}！`, 'good');
+        diorama.syncPreview();
+      }
       hud.sync(null);
     },
     toggleSpeed: () => {
@@ -115,16 +229,7 @@ function boot(seed = Date.now() & 0xfffffff) {
         handleActionAt(diorama.selectedCell.col, diorama.selectedCell.row);
       }
     },
-    startWave: () => {
-      const res = startNextWave(state);
-      if (res.ok) {
-        sfx.waveStart();
-        diorama.syncPreview();
-        const discardNote = res.discarded > 0 ? `（已銷毀 ${res.discarded} 件未用方塊）` : '';
-        hud.showToast(`第 ${state.waveIndex + 1} 波來襲！共 ${res.totalEnemies} 隻怪物${discardNote}`, 'info');
-      }
-      hud.sync(diorama.currentPreview);
-    },
+    startWave: () => handleStartWave(false),
     restart: () => boot(),
   };
 
@@ -169,9 +274,10 @@ function boot(seed = Date.now() & 0xfffffff) {
         if (ev.type === 'tower_shot') sfx.shot();
         else if (ev.type === 'enemy_killed') sfx.kill();
         else if (ev.type === 'core_hit') sfx.coreHit();
+        else if (ev.type === 'splash_hit' && ev.kind === 'mortar') sfx.mortarBoom();
         else if (ev.type === 'prep_timeout') {
           sfx.waveStart();
-          hud.showToast('備戰時間到！自動開波', 'warn');
+          hud.showToast('備戰時間到！自動進入下一波', 'warn');
         } else if (ev.type === 'wave_cleared') {
           sfx.waveClear();
           hud.showToast(`第 ${ev.wave} 波守住！+${ev.bonus}g`, 'good');
@@ -181,7 +287,7 @@ function boot(seed = Date.now() & 0xfffffff) {
         }
       }
       hud.sync(diorama.currentPreview);
-    } else if (state.phase === 'prep') {
+    } else if (state.phase === 'prep' || state.phase === 'reward') {
       hud.syncTimerOnly();
     }
 
@@ -200,7 +306,18 @@ window.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   heldKeys.add(k);
 
-  if (k === 'r') {
+  if (state.phase === 'reward') {
+    if (k === '1' || k === '2' || k === '3') {
+      window.ddApp?.actions.pickReward(Number(k) - 1);
+    }
+    return;
+  }
+
+  if (k === 'escape') {
+    if (state.selectedTowerId != null) {
+      window.ddApp?.actions.closeInspector();
+    }
+  } else if (k === 'r') {
     rotateSelection(state, 1);
     sfx.rotate();
     diorama.syncPreview();
@@ -209,24 +326,23 @@ window.addEventListener('keydown', (e) => {
     diorama.toggleCameraMode();
     sfx.rotate();
     hud.updateCameraUI(diorama.getCameraState());
-  } else if (k === '1' || k === '2' || k === '3') {
-    selectHandCard(state, Number(k) - 1);
-    diorama.syncPreview();
-    hud.sync(diorama.currentPreview);
+  } else if (['1', '2', '3', '4', '5'].includes(k)) {
+    const idx = Number(k) - 1;
+    if (state.tool === 'tower') {
+      const key = TOWER_KEYS[idx];
+      if (key) window.ddApp?.actions.selectTowerType(key);
+    } else if (idx < 3) {
+      selectHandCard(state, idx);
+      diorama.syncPreview();
+      hud.sync(diorama.currentPreview);
+    }
   } else if (k === 't') {
     setTool(state, state.tool === 'tower' ? 'block' : 'tower');
     diorama.syncPreview();
     hud.sync(diorama.currentPreview);
   } else if (e.code === 'Space') {
     e.preventDefault();
-    const res = startNextWave(state);
-    if (res.ok) {
-      sfx.waveStart();
-      diorama.syncPreview();
-      const discardNote = res.discarded > 0 ? `（已銷毀 ${res.discarded} 件未用方塊）` : '';
-      hud.showToast(`第 ${state.waveIndex + 1} 波來襲！共 ${res.totalEnemies} 隻怪物${discardNote}`, 'info');
-    }
-    hud.sync(diorama.currentPreview);
+    handleStartWave(false);
   }
 });
 

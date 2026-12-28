@@ -1,6 +1,6 @@
 # Drop Defence v3.0 — Game Design Document
 
-**Version:** 1.2 (Outdoor Storybook Refinement) · **Updated:** 2026-12-26 · [Features](#feature-index) · [Decisions](#decisions) · [Change log](#change-log)
+**Version:** 1.3 (M2 Towers, Runes, Rewards & 12 Waves) · **Updated:** 2026-12-28 · [Features](#feature-index) · [Decisions](#decisions) · [Change log](#change-log)
 
 ## Summary
 
@@ -11,7 +11,7 @@ Players act as royal fortress architects defending a sunlit **Medieval Castle Ke
 | Genre and camera | Roguelite maze-building TD; **free 360° horizontal 2.5D orbit + adjustable 45°–55° pitch** (default `50°`, drag/wheel/slider/`W`/`S`) ⇄ **fixed North-up top-down view** (`V`) |
 | Audience | Casual to core strategy, spatial puzzle, and roguelite TD players |
 | Platforms and input | Desktop browser (drag-rotate/tilt, wheel pitch, `Q`/`E`, `W`/`S`, `V`, `R`, `T`, `Space`) and mobile touch (drag-rotate/tilt, tap-to-preview + Confirm button) |
-| Session | 12 waves (M1 sample waves scaled up to 16–50 enemies with live `剩餘/總數` HUD counter), 1×/2× combat speed toggle (prep countdown stays real-time) |
+| Session | 12 waves (`1.16×` HP growth, Wave 6 Elite Mini-Boss, Wave 12 Final Boss, next-wave preview), 1×/2× combat speed toggle (prep countdown stays real-time, paused during 3-pick-1 rewards), early-call gold bonus |
 | Engine | Three.js `0.187.0` WebGL (flat-shaded daytime Low-Poly + `RoomEnvironment` PMREM IBL + GLSL fiber-optic path shader) |
 | Networking | Cloudflare Worker + SQLite Durable Object (`relay/worker.js`) — Host-authoritative co-op in M3 |
 | References | *Fat Princess Adventures* (bright sunlit storybook valley, chunky Castle Keep, chibi silhouettes), *Emberward* (tetromino maze-building, multi-tile towers, runes), *Thronefall* (clean Low-Poly diorama) |
@@ -30,8 +30,8 @@ Players act as royal fortress architects defending a sunlit **Medieval Castle Ke
 | `core-sim-architecture` | implemented | M1 | Decoupled `src/core/`, `src/render/`, `src/ui/`, `src/audio/` ES Modules | — |
 | `maze-building` | implemented | M1 | 14×14 solo / 16×18 coop North→South grid, real tree/rock obstacles, zero pedestals, 3-card limit, card burn, 100 s/60 s timer, unique tetromino colors | — |
 | `threejs-diorama` | implemented | M1 | Sunny outdoor *Fat Princess Adventures* Low-Poly valley, Medieval Castle Keep, 360° yaw + `45°–55°` pitch ⇄ North-up top-down, crimson/cyan fiber paths, exact ground-projected tower range circle | — |
-| `towers-and-runes` | designed | M2 | 5–6 tower types (incl. 2×2 mortar), Lv.1–3 upgrades, 70% refund, deck & 4 runes | — |
-| `waves-and-economy` | designed | M2 | 12-wave HP curve (~1.16×), 5 enemy types + Boss, 3-pick-1 rewards | — |
+| `towers-and-runes` | implemented | M2 | 5 towers (`arrow`, `frost`, `flame`, `arcane`, 2×2 `mortar`), all unlocked Wave 1, Lv.1–3 upgrades, 70% sell refund, targeting toggle, per-tower 1-slot 4-rune system (`ember`, `sunder`, `chain`, `bounty`) | — |
+| `waves-and-economy` | implemented | M2 | 12-wave curve (`1.16×` HP growth, strict curve-checked), 5 regular enemies + `slimelet` split + Wave 6 Elite Mini-Boss + Wave 12 Final Boss, next-wave preview, Boss HP bar, early-call bonus, 3-pick-1 reward after every wave | — |
 | `coop-sync` | designed | M3 | Host-authoritative DO WebSocket co-op, alternating block turns, ghost previews, 60 s prep, `full_sync` reconnect | — |
 | `polish-and-mobile` | idea | M4 | Dual-mode touch UX, VFX/audio polish, perf budget | — |
 | `poison-bridge-tower` | idea | later | 1×3 cross-corridor poison bridge tower | — |
@@ -53,9 +53,11 @@ Players act as royal fortress architects defending a sunlit **Medieval Castle Ke
 | D-007 | 2026-12-26 | Free 360° horizontal 2.5D orbit ⇄ locked North-up Top-Down (`V`); North spawns → South Castle (pitch range expanded to `45°–55°` in D-009) | 90° snap only; full 3D pitch orbit | Full inspection + zero-confusion North-up planning | `threejs-diorama`, `maze-building` |
 | D-008 | 2026-12-26 | Dark dusk floating island + bonus pedestals → superseded by D-009 | — | Playtest feedback requested bright outdoor storybook style, Castle core, and removing pedestals | `threejs-diorama` |
 | D-009 | 2026-12-26 | *Fat Princess Adventures* sunny outdoor valley, Medieval Castle Keep core, danger-crimson enemy fiber paths, real tree/rock obstacles, zero pedestals, unique colors per tetromino, static bottom card icons on rotate, increased waves (16–50) with `剩餘/總數` HUD, adjustable `45°–55°` pitch (default `50°`), and exact ground-projected circular tower attack range | Keep dark dusk island and raised pedestals | Resolves all 8 M1.2 playtest clarity & comfort findings | `threejs-diorama`, `maze-building`, `waves-and-economy` |
+| D-010 | 2026-12-28 | M2 approved design (1A–6A): 5 towers incl. `flame` AoE burn & 2×2 `mortar` (all unlocked from Wave 1), per-tower 1-slot rune system (`ember`, `sunder`, `chain`, `bounty`, freely socket/swap & auto-returned on sell), 3-pick-1 reward modal after **every** cleared wave (Waves 1–11, pausing prep timer), 12 waves with `slime` (splits into 2 `slimelet`s), `healer` (halved by burn), Wave 6 `boss_elite` & Wave 12 `boss` (`1.16×` HP growth verified with `td_curve_check.py --strict`), CTA label renamed `"開波"` → `"下一波"`, and pure Three.js procedural Low-Poly meshes | Banner buff tower, global relics, gated tower unlocks, every-2-wave rewards, Blender GLBs in M2 | Strong tactical depth & counter-play while staying zero-bundler and fast to iterate | `towers-and-runes`, `waves-and-economy`, `threejs-diorama` |
 
 ## Change log
 
+- **1.3 (2026-12-28):** Implemented M2 (`3.0.0-m2.0`) — 5 towers incl. 2×2 mortar, Lv.1–3 upgrades, 70% sell refund, per-tower 1-slot 4-rune system, 12 waves with splitter/healer/Wave 6 Elite/Wave 12 Boss, 3-pick-1 rewards after every wave, `"下一波"` CTA wording, and procedural Low-Poly meshes (D-010).
 - **1.2 (2026-12-26):** Applied 8 M1.2 playtest refinements (D-009; D-008 superseded).
 - **1.1 (2026-12-26):** Applied initial M1 playtest revisions (D-006, D-007, D-008; D-002 superseded).
 - **1.0 (2026-12-26):** Owner approved GDD (D-001–D-005); completed M0 backup and M1 2.5D greybox.

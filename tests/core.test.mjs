@@ -1,28 +1,48 @@
 import assert from 'node:assert/strict';
 import {
   CELL,
+  ENEMIES,
+  GAME_VERSION,
   M1_WAVES,
+  MAX_TOWER_LEVEL,
   PREP_CARDS_PER_ROUND,
   PREP_TIMER_COOP_SEC,
   PREP_TIMER_SOLO_SEC,
+  RUNE_KEYS,
+  SELL_REFUND_RATE,
   TETROMINOES,
   TETROMINO_KEYS,
+  TOWER_KEYS,
   TOWERS,
+  WAVES,
   rotateOffsets,
 } from '../src/core/constants.js';
 import { cellIndex, computeDistanceField, tracePath, validateBlockPlacement } from '../src/core/pathfinding.js';
 import {
+  applyDamageToEnemy,
+  canPlaceTower,
+  computeTowerStats,
   createGameState,
+  cycleTowerTargeting,
   drainEvents,
+  getActiveBoss,
+  getNextWaveSummary,
+  getTowerAtCell,
   getWaveEnemyCounts,
   getWaveTotalEnemies,
+  grantRune,
+  pickReward,
   placeSelectedBlock,
   placeTower,
   previewSelectedBlock,
   selectTarget,
+  sellTower,
+  socketRune,
   spawnEnemyAt,
   startNextWave,
   stepSimulation,
+  unsocketRune,
+  upgradeTower,
 } from '../src/core/sim.js';
 
 // 1. Map orientation, real tree/rock obstacles, NO bonus pedestals, 100s/60s timers
@@ -100,10 +120,11 @@ import {
   console.log('PASS: real tree/rock obstacles block building & towers only mount on walls with exact range');
 }
 
-// 5. Increased wave counts & accurate remaining/total enemy counter
+// 5. Wave counts & accurate remaining/total enemy counter
 {
-  assert.equal(getWaveTotalEnemies(M1_WAVES[0]), 16, 'Wave 1 should have 16 enemies');
-  assert.equal(getWaveTotalEnemies(M1_WAVES[4]), 50, 'Wave 5 should have 50 enemies');
+  assert.equal(getWaveTotalEnemies(WAVES[0]), 16, 'Wave 1 should have 16 enemies');
+  assert.equal(getWaveTotalEnemies(WAVES[1]), 24, 'Wave 2 should have 24 enemies');
+  assert.equal(M1_WAVES, WAVES, 'M1_WAVES alias should point to WAVES');
 
   const state = createGameState({ preset: 'solo', seed: 44 });
   assert.deepEqual(getWaveEnemyCounts(state), { remaining: 16, total: 16 });
@@ -111,7 +132,6 @@ import {
   assert.equal(started.totalEnemies, 16);
   assert.deepEqual(getWaveEnemyCounts(state), { remaining: 16, total: 16 });
 
-  // Advance until first enemy spawns, then kill it and verify counter drops to 15/16
   for (let i = 0; i < 60; i++) {
     stepSimulation(state, 1 / 60);
     if (state.enemies.length > 0) break;
@@ -119,7 +139,7 @@ import {
   assert.ok(state.enemies.length > 0);
   state.enemies.shift();
   assert.deepEqual(getWaveEnemyCounts(state), { remaining: 15, total: 16 });
-  console.log('PASS: increased monster counts (16..50) & accurate remaining/total tracking');
+  console.log('PASS: monster counts & accurate remaining/total tracking');
 }
 
 // 6. Placing a wall lengthens path and consumes card WITHOUT refilling
@@ -286,7 +306,7 @@ import {
   console.log(`PASS: fast enemy corner carry-over (${elapsed.toFixed(4)}s vs expected ${expectedTime.toFixed(4)}s)`);
 }
 
-// 13. Targeting 'first' prioritizes path progress + full Wave 1 (16 enemies) clears and resets to Wave 2 (24)
+// 13. Targeting 'first', full Wave 1 clear -> 'reward' (3 choices, paused timer) -> pickReward -> Wave 2 'prep'
 {
   const tower = { col: 5, row: 5, range: 5, targeting: 'first' };
   const closeButBehind = { id: 1, x: 5.2, z: 5.1, hp: 100, remainingPathDist: 10, dead: false, reachedCore: false };
@@ -294,7 +314,6 @@ import {
   assert.equal(selectTarget(tower, [closeButBehind, farButFirst])?.id, 2);
 
   const state = createGameState({ preset: 'solo', seed: 21 });
-  // Place 4 wall tiles near NW/NE routes and mount 4 arrow towers (4 x 40 = 160g)
   for (const [c, r] of [[3, 2], [10, 2], [4, 7], [9, 7]]) {
     state.grid[cellIndex(c, r, state.cols)] = CELL.WALL;
     assert.equal(placeTower(state, c, r, 'arrow').ok, true);
@@ -306,12 +325,237 @@ import {
     stepSimulation(state, 1 / 60);
     if (state.phase !== 'combat') break;
   }
-  assert.equal(state.phase, 'prep');
+  assert.equal(state.phase, 'reward', 'Clearing Wave 1 should offer 3-pick-1 reward');
   assert.equal(state.waveIndex, 1);
-  assert.equal(state.hand.length, 3);
+  assert.equal(state.pendingRewards.length, 3, 'Must offer exactly 3 rewards');
+  assert.ok(state.pendingRewards.some((r) => r.kind === 'rune'), 'Odd cleared wave must guarantee at least 1 rune choice');
+
+  // Reward phase must pause prep countdown timer
+  const pausedBefore = state.prepTimeRemaining;
+  stepSimulation(state, 0.1);
+  assert.equal(state.prepTimeRemaining, pausedBefore, 'Prep timer must stay paused during reward choice');
+
+  const picked = pickReward(state, 0);
+  assert.equal(picked.ok, true);
+  assert.equal(state.phase, 'prep');
+  assert.ok(state.hand.length >= 3, 'Picking reward transitions to Wave 2 prep with fresh hand');
   assert.equal(state.prepTimeRemaining, PREP_TIMER_SOLO_SEC);
   assert.deepEqual(getWaveEnemyCounts(state), { remaining: 24, total: 24 });
-  console.log(`PASS: targeting 'first' & full Wave 1 (16 enemies) clear -> Wave 2 (24 total, gold=${state.gold})`);
+  console.log(`PASS: targeting 'first' & Wave 1 clear -> reward(3 choices, rune guaranteed) -> Wave 2 prep (gold=${state.gold})`);
+}
+
+// 14. M2 metadata: version 3.0.0-m2.0, 5 towers, 4 runes, 12 waves, Wave 6 Elite & Wave 12 Boss
+{
+  assert.equal(GAME_VERSION, '3.0.0-m2.0');
+  assert.deepEqual(TOWER_KEYS, ['arrow', 'frost', 'flame', 'arcane', 'mortar']);
+  assert.deepEqual(RUNE_KEYS, ['ember', 'sunder', 'chain', 'bounty']);
+  assert.equal(WAVES.length, 12, 'M2 must have 12 waves');
+  assert.ok(WAVES[5].groups.some((g) => g.type === 'boss_elite'), 'Wave 6 must include boss_elite');
+  assert.ok(WAVES[11].groups.some((g) => g.type === 'boss'), 'Wave 12 must include final boss');
+  assert.equal(TOWERS.mortar.footprint, 2);
+
+  const state = createGameState({ preset: 'solo', seed: 100 });
+  state.waveIndex = 5;
+  const w6Summary = getNextWaveSummary(state);
+  assert.equal(w6Summary.isBossWave, true);
+  assert.equal(w6Summary.waveNumber, 6);
+  const elite = spawnEnemyAt(state, 'boss_elite', 0);
+  assert.equal(getActiveBoss(state)?.id, elite.id);
+  console.log('PASS: M2 constants (version, 5 towers, 4 runes, 12 waves, Boss Wave 6 & 12)');
+}
+
+// 15. 2x2 mortar placement, footprint occupancy across different tetrominoes, centering & sell cleanup
+{
+  const state = createGameState({ preset: 'solo', seed: 120 });
+  state.gold = 500;
+  // Single wall cannot fit mortar
+  state.grid[cellIndex(4, 4, state.cols)] = CELL.WALL;
+  assert.equal(canPlaceTower(state, 4, 4, 'mortar').ok, false);
+  // 3 of 4 wall cells still rejected
+  state.grid[cellIndex(5, 4, state.cols)] = CELL.WALL;
+  state.grid[cellIndex(4, 5, state.cols)] = CELL.WALL;
+  assert.equal(canPlaceTower(state, 4, 4, 'mortar').ok, false);
+  // Completing the 2x2 platform allows mortar placement regardless of block origin
+  state.grid[cellIndex(5, 5, state.cols)] = CELL.WALL;
+  const check = canPlaceTower(state, 4, 4, 'mortar');
+  assert.equal(check.ok, true);
+  assert.equal(check.centerX, 4.5);
+  assert.equal(check.centerZ, 4.5);
+  assert.equal(check.cells.length, 4);
+
+  const placed = placeTower(state, 4, 4, 'mortar');
+  assert.equal(placed.ok, true);
+  for (const [c, r] of [[4, 4], [5, 4], [4, 5], [5, 5]]) {
+    assert.equal(getTowerAtCell(state, c, r)?.id, placed.tower.id, `Mortar must occupy (${c},${r})`);
+  }
+  assert.equal(placeTower(state, 5, 5, 'arrow').ok, false, 'Cannot build on occupied mortar cell');
+
+  const sold = sellTower(state, placed.tower.id);
+  assert.equal(sold.ok, true);
+  assert.equal(sold.refund, Math.round(TOWERS.mortar.cost * SELL_REFUND_RATE));
+  for (const [c, r] of [[4, 4], [5, 4], [4, 5], [5, 5]]) {
+    assert.equal(getTowerAtCell(state, c, r), null, `Mortar sell must free (${c},${r})`);
+  }
+  console.log('PASS: 2x2 mortar footprint validation, occupancy, centering & sell cleanup');
+}
+
+// 16. Upgrades Lv.1 -> Lv.2 -> Lv.3, max refusal, 70% refund of totalInvested & targeting cycling
+{
+  const state = createGameState({ preset: 'solo', seed: 130 });
+  state.gold = 500;
+  state.grid[cellIndex(6, 7, state.cols)] = CELL.WALL;
+  const { tower } = placeTower(state, 6, 7, 'arcane');
+  const s1 = computeTowerStats(state, tower);
+  assert.equal(tower.level, 1);
+
+  const up2 = upgradeTower(state, tower.id);
+  assert.equal(up2.ok, true);
+  assert.equal(tower.level, 2);
+  const s2 = computeTowerStats(state, tower);
+  assert.ok(s2.damage > s1.damage && s2.range > s1.range);
+
+  const up3 = upgradeTower(state, tower.id);
+  assert.equal(up3.ok, true);
+  assert.equal(tower.level, MAX_TOWER_LEVEL);
+  const s3 = computeTowerStats(state, tower);
+  assert.ok(s3.damage > s2.damage && s3.upgradeCost === null);
+
+  assert.equal(upgradeTower(state, tower.id).ok, false, 'Cannot upgrade past Lv.3');
+
+  // Targeting cycles strongest -> closest -> first -> strongest (arcane starts on strongest)
+  assert.equal(tower.targeting, 'strongest');
+  assert.equal(cycleTowerTargeting(state, tower.id).targeting, 'closest');
+  assert.equal(cycleTowerTargeting(state, tower.id).targeting, 'first');
+  assert.equal(cycleTowerTargeting(state, tower.id).targeting, 'strongest');
+
+  const expectedRefund = Math.round(tower.totalInvested * SELL_REFUND_RATE);
+  const sold = sellTower(state, tower.id);
+  assert.equal(sold.refund, expectedRefund);
+  console.log(`PASS: tower Lv.1-3 upgrades, targeting cycling & 70% total refund (${expectedRefund}g)`);
+}
+
+// 17. Per-tower rune socketing, swapping, unsocketing & auto-return on sell
+{
+  const state = createGameState({ preset: 'solo', seed: 140 });
+  state.gold = 300;
+  state.grid[cellIndex(5, 7, state.cols)] = CELL.WALL;
+  const { tower } = placeTower(state, 5, 7, 'arrow');
+  const r1 = grantRune(state, 'chain');
+  const r2 = grantRune(state, 'ember');
+  assert.equal(state.runeInventory.length, 2);
+
+  assert.equal(socketRune(state, tower.id, r1.uid).ok, true);
+  assert.equal(tower.rune.uid, r1.uid);
+  assert.equal(state.runeInventory.length, 1);
+  assert.equal(computeTowerStats(state, tower).chainCount, 2);
+
+  // Swap returns r1 to inventory and sockets r2
+  assert.equal(socketRune(state, tower.id, r2.uid).ok, true);
+  assert.equal(tower.rune.uid, r2.uid);
+  assert.ok(state.runeInventory.some((r) => r.uid === r1.uid));
+  assert.ok(computeTowerStats(state, tower).burnDps > 0);
+
+  // Sell returns socketed rune r2 automatically
+  const sold = sellTower(state, tower.id);
+  assert.equal(sold.returnedRune.uid, r2.uid);
+  assert.equal(state.runeInventory.length, 2);
+
+  // Unsocket check on fresh tower
+  state.grid[cellIndex(5, 7, state.cols)] = CELL.WALL;
+  const { tower: t2 } = placeTower(state, 5, 7, 'frost');
+  socketRune(state, t2.id, r1.uid);
+  assert.ok(computeTowerStats(state, t2).splashRadius > TOWERS.frost.splashRadius, 'Chain rune must boost splash radius on AoE towers');
+  assert.equal(unsocketRune(state, t2.id).ok, true);
+  assert.equal(t2.rune, null);
+  assert.equal(state.runeInventory.length, 2);
+  console.log('PASS: per-tower rune socket/swap/unsocket & auto-return on sell');
+}
+
+// 18. Combat effects: frost slow (boss maxSlow cap), burn anti-heal on healer, armor pierce, sunder, bounty, chain bounce
+{
+  const state = createGameState({ preset: 'solo', seed: 150 });
+  state.phase = 'combat';
+
+  // Armored damage: arcane pierces 85%, arrow does not
+  const arm1 = spawnEnemyAt(state, 'armored', 0);
+  const arm2 = spawnEnemyAt(state, 'armored', 0);
+  const arrowDmg = applyDamageToEnemy(state, arm1, 30, { armorPierce: 0 });
+  const arcaneDmg = applyDamageToEnemy(state, arm2, 30, { armorPierce: TOWERS.arcane.armorPierce });
+  assert.ok(arcaneDmg > arrowDmg * 1.5, `Arcane pierce should massively outperform vs armored (${arcaneDmg} vs ${arrowDmg})`);
+
+  // Sunder shreds armor & boosts damage
+  const arm3 = spawnEnemyAt(state, 'armored', 0);
+  const sunderDmg = applyDamageToEnemy(state, arm3, 30, { applySunder: true });
+  assert.ok(sunderDmg > arrowDmg && arm3.sunderTimer > 0);
+
+  // Bounty rune adds +30% gold on kill
+  const victim = spawnEnemyAt(state, 'grunt', 0);
+  const goldBefore = state.gold;
+  applyDamageToEnemy(state, victim, 999, { applyBountyBrand: true });
+  const expectedBounty = victim.bounty + Math.max(2, Math.round(victim.bounty * 0.3));
+  assert.equal(state.gold - goldBefore, expectedBounty);
+
+  // Boss caps slow at maxSlow (0.4 for final boss)
+  const finalBoss = spawnEnemyAt(state, 'boss', 0);
+  applyDamageToEnemy(state, finalBoss, 1, { slowFactor: 0.9, slowDuration: 3.0 });
+  assert.equal(finalBoss.slowFactor, ENEMIES.boss.maxSlow, 'Boss must cap slow at maxSlow');
+
+  // Healer pulse reduced 50% when ally is burning
+  state.enemies = [];
+  const h = spawnEnemyAt(state, 'healer', 0);
+  h.x = 5; h.z = 5; h.healCooldown = 0.01;
+  const allyNormal = spawnEnemyAt(state, 'armored', 0);
+  allyNormal.x = 5.5; allyNormal.z = 5; allyNormal.hp = 20;
+  const allyBurn = spawnEnemyAt(state, 'armored', 0);
+  allyBurn.x = 5.5; allyBurn.z = 5.2; allyBurn.hp = 20; allyBurn.burnTimer = 2.0; allyBurn.burnDps = 0;
+  stepSimulation(state, 0.05);
+  const healedNormal = allyNormal.hp - 20;
+  const healedBurn = allyBurn.hp - 20;
+  assert.ok(healedNormal > 0 && Math.abs(healedBurn - healedNormal * 0.5) < 0.05, `Burn must halve healing (${healedBurn} vs ${healedNormal})`);
+
+  console.log('PASS: pierce, sunder, bounty, boss slow cap & flame anti-heal verified');
+}
+
+// 19. Slime splits into 2 slimelets on death & updates waveTotalEnemies
+{
+  const state = createGameState({ preset: 'solo', seed: 160 });
+  state.phase = 'combat';
+  state.waveTotalEnemies = 1;
+  const slime = spawnEnemyAt(state, 'slime', 0);
+  slime.x = 4; slime.z = 4;
+  applyDamageToEnemy(state, slime, 999);
+  state.enemies = state.enemies.filter((e) => !e.dead);
+  assert.equal(state.enemies.length, 2, 'Slime must split into 2 slimelets');
+  assert.ok(state.enemies.every((e) => e.type === 'slimelet'));
+  assert.equal(state.waveTotalEnemies, 3, 'waveTotalEnemies must increment by split count');
+  assert.ok(drainEvents(state).some((e) => e.type === 'enemy_split' && e.count === 2));
+  console.log('PASS: slime death split into 2 slimelets & waveTotalEnemies tracking');
+}
+
+// 20. Early-call bonus on Wave 2+ manual start vs zero bonus on timeout, plus Wave 12 Victory
+{
+  const state = createGameState({ preset: 'solo', seed: 170 });
+  state.waveIndex = 1;
+  state.prepTimeRemaining = 95;
+  const g0 = state.gold;
+  const manual = startNextWave(state, { isTimeout: false });
+  assert.equal(manual.earlyBonus, 15, '95s skipped caps early-call bonus at 15g');
+  assert.equal(state.gold - g0, 15);
+
+  const s2 = createGameState({ preset: 'solo', seed: 171 });
+  s2.waveIndex = 1;
+  s2.prepTimeRemaining = 95;
+  const timeout = startNextWave(s2, { isTimeout: true });
+  assert.equal(timeout.earlyBonus, 0, 'Timeout auto-start grants 0 early-call bonus');
+
+  // Clearing Wave 12 triggers victory
+  s2.waveIndex = 11;
+  s2.phase = 'combat';
+  s2.spawnQueue = [];
+  s2.enemies = [];
+  stepSimulation(s2, 1 / 60);
+  assert.equal(s2.phase, 'victory');
+  console.log('PASS: early-call bonus (cap 15g) & Wave 12 victory transition');
 }
 
 console.log('ALL CORE TESTS PASSED');
