@@ -21,6 +21,7 @@ import { cellIndex, computeDistanceField, tracePath, validateBlockPlacement } fr
 import {
   applyDamageToEnemy,
   canPlaceTower,
+  clearTool,
   computeTowerStats,
   createGameState,
   cycleTowerTargeting,
@@ -35,8 +36,10 @@ import {
   placeSelectedBlock,
   placeTower,
   previewSelectedBlock,
+  selectHandCard,
   selectTarget,
   sellTower,
+  setSelectedTowerType,
   socketRune,
   spawnEnemyAt,
   startNextWave,
@@ -188,7 +191,7 @@ import {
   assert.equal(placeSelectedBlock(state, 12, 3).ok, true);
   assert.equal(state.coopBlockTurnIndex, 1);
   assert.equal(state.hand.length, 0);
-  assert.equal(state.tool, 'tower');
+  assert.equal(state.tool, 'none');
 
   const fourth = placeSelectedBlock(state, 5, 5);
   assert.equal(fourth.ok, false);
@@ -556,6 +559,39 @@ import {
   stepSimulation(s2, 1 / 60);
   assert.equal(s2.phase, 'victory');
   console.log('PASS: early-call bonus (cap 15g) & Wave 12 victory transition');
+}
+
+// 21. Idle inspect tool ('none') & toggle deselection for both walls and towers
+{
+  const state = createGameState({ preset: 'solo', seed: 180 });
+  assert.equal(state.tool, 'none', 'Game should start in idle inspect mode with no ghost following cursor');
+
+  selectHandCard(state, 1, { toggle: true });
+  assert.equal(state.tool, 'block');
+  assert.equal(state.selectedHandIndex, 1);
+
+  // Clicking same wall card toggles it off
+  selectHandCard(state, 1, { toggle: true });
+  assert.equal(state.tool, 'none');
+
+  // Selecting tower type and toggling it off
+  setSelectedTowerType(state, 'mortar', { toggle: true });
+  assert.equal(state.tool, 'tower');
+  assert.equal(state.selectedTowerType, 'mortar');
+  setSelectedTowerType(state, 'mortar', { toggle: true });
+  assert.equal(state.tool, 'none');
+
+  // Explicit clearTool & clean 'none' reset after reward pick
+  setSelectedTowerType(state, 'flame');
+  clearTool(state);
+  assert.equal(state.tool, 'none');
+
+  state.phase = 'reward';
+  state.pendingRewards = [{ id: 'econ_gold', kind: 'gold', amount: 85, title: '王室補給' }];
+  setSelectedTowerType(state, 'arrow');
+  assert.equal(pickReward(state, 0).ok, true);
+  assert.equal(state.tool, 'none', 'After picking reward, tool resets to none (no forced ghost)');
+  console.log('PASS: idle inspect tool (none) & toggle deselection for walls and towers');
 }
 
 console.log('ALL CORE TESTS PASSED');

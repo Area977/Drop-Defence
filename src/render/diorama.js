@@ -460,6 +460,23 @@ export class DioramaRenderer {
     const existingTower =
       existingTowerId !== -1 ? this.state.towers.find((t) => t.id === existingTowerId) : null;
 
+    if (this.state.tool === 'none') {
+      this.currentPreview = null;
+      this.previewTowerInfo = null;
+      const rangeTarget = existingTower || selectedTower;
+      if (rangeTarget) {
+        const rStats = computeTowerStats(this.state, rangeTarget);
+        this.showRangeAt(
+          rangeTarget.centerX ?? rangeTarget.col,
+          rangeTarget.centerZ ?? rangeTarget.row,
+          rStats.range,
+          true
+        );
+      }
+      this.callbacks.onPreviewChange?.(null);
+      return;
+    }
+
     if (this.state.tool === 'block') {
       if (this.state.phase !== 'prep' || this.state.hand.length === 0) {
         this.currentPreview = null;
@@ -1018,13 +1035,22 @@ export class DioramaRenderer {
       this.dragState = null;
       this.canvas.releasePointerCapture?.(e.pointerId);
 
+      if (!dragged && button === 2) {
+        this.callbacks.onCancelSelection?.();
+        return;
+      }
+
       if (!dragged && (button === 0 || pointerType === 'touch')) {
         const cell = this.pickCell(e.clientX, e.clientY);
         if (!cell) return;
         if (pointerType === 'touch') {
-          this.selectedCell = cell;
-          this.syncPreview();
-          this.callbacks.onTouchSelect?.(cell);
+          if (this.state.tool === 'none') {
+            this.callbacks.onCellClick?.(cell.col, cell.row);
+          } else {
+            this.selectedCell = cell;
+            this.syncPreview();
+            this.callbacks.onTouchSelect?.(cell);
+          }
         } else {
           this.hoveredCell = cell;
           this.callbacks.onCellClick?.(cell.col, cell.row);

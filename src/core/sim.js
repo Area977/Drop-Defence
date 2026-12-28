@@ -188,7 +188,7 @@ export function createGameState({ preset = 'solo', mode = null, seed = 20261226 
     nextCardUid: 1,
     selectedHandIndex: 0,
     rotation: 0, // 0..3
-    tool: 'block', // 'block' | 'tower'
+    tool: 'none', // 'none' | 'block' | 'tower'
     selectedTowerType: 'arrow',
     selectedTowerId: null,
 
@@ -262,23 +262,40 @@ export function rotateSelection(state, delta = 1) {
   state.rotation = (((state.rotation + delta) % 4) + 4) % 4;
 }
 
-export function selectHandCard(state, index) {
+export function selectHandCard(state, index, { toggle = false } = {}) {
   if (index >= 0 && index < state.hand.length) {
+    if (toggle && state.tool === 'block' && state.selectedHandIndex === index) {
+      state.tool = 'none';
+      return;
+    }
     state.selectedHandIndex = index;
     state.tool = 'block';
     state.selectedTowerId = null;
   }
 }
 
+export function clearTool(state) {
+  state.tool = 'none';
+}
+
 export function setTool(state, tool) {
-  state.tool = tool === 'tower' ? 'tower' : 'block';
-  if (state.tool === 'block') {
+  if (tool === 'tower') {
+    state.tool = 'tower';
     state.selectedTowerId = null;
+  } else if (tool === 'block') {
+    state.tool = 'block';
+    state.selectedTowerId = null;
+  } else {
+    state.tool = 'none';
   }
 }
 
-export function setSelectedTowerType(state, towerType) {
+export function setSelectedTowerType(state, towerType, { toggle = false } = {}) {
   if (TOWERS[towerType]) {
+    if (toggle && state.tool === 'tower' && state.selectedTowerType === towerType) {
+      state.tool = 'none';
+      return;
+    }
     state.selectedTowerType = towerType;
     state.tool = 'tower';
     state.selectedTowerId = null;
@@ -334,7 +351,7 @@ export function placeSelectedBlock(state, anchorCol, anchorRow) {
   }
   state.selectedHandIndex = Math.min(state.selectedHandIndex, Math.max(0, state.hand.length - 1));
   if (state.hand.length === 0) {
-    state.tool = 'tower';
+    state.tool = 'none';
   }
 
   state.events.push({
@@ -1030,7 +1047,7 @@ export function pickReward(state, choiceIndex) {
   drawPrepHand(state, drawCount);
   state.waveTotalEnemies = getWaveTotalEnemies(state.waves[state.waveIndex]);
   state.prepTimeRemaining = state.prepTimeLimit;
-  state.tool = 'block';
+  state.tool = 'none';
 
   state.events.push({ type: 'reward_picked', reward: choice });
   state.events.push({

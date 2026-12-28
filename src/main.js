@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { RUNES, TARGETING_LABELS, TOWER_KEYS } from './core/constants.js';
 import {
   canPlaceTower,
+  clearTool,
   createGameState,
   cycleTowerTargeting,
   drainEvents,
@@ -53,10 +54,22 @@ function handleStartWave(isTimeout = false) {
 function handleActionAt(col, row) {
   if (state.phase === 'reward') return;
 
-  // Clicking an existing tower opens its Inspector when using tower tool, during combat, or when hand is empty
   const existing = getTowerAtCell(state, col, row);
+
+  // Idle / Inspect mode: click tower to inspect, click elsewhere to dismiss inspector silently
+  if (state.tool === 'none') {
+    state.selectedTowerId = existing ? existing.id : null;
+    diorama.clearSelection();
+    diorama.syncPreview();
+    hud.showConfirmButton(false);
+    hud.sync(null);
+    return;
+  }
+
+  // Clicking an existing tower opens its Inspector and clears active build ghost
   if (existing && (state.tool === 'tower' || state.phase === 'combat' || state.hand.length === 0)) {
     state.selectedTowerId = existing.id;
+    clearTool(state);
     diorama.clearSelection();
     diorama.syncPreview();
     hud.showConfirmButton(false);
@@ -132,17 +145,43 @@ function boot(seed = Date.now() & 0xfffffff) {
       hud.sync(diorama.currentPreview);
     },
     selectCard: (idx) => {
-      selectHandCard(state, idx);
+      hud.dockTab = 'block';
+      selectHandCard(state, idx, { toggle: true });
+      diorama.clearSelection();
+      hud.showConfirmButton(false);
       diorama.syncPreview();
       hud.sync(diorama.currentPreview);
     },
     selectTowerType: (type) => {
-      setSelectedTowerType(state, type);
-      sfx.rotate();
+      hud.dockTab = 'tower';
+      setSelectedTowerType(state, type, { toggle: true });
+      diorama.clearSelection();
+      hud.showConfirmButton(false);
+      diorama.syncPreview();
+      hud.sync(null);
+    },
+    cancelTool: () => {
+      clearTool(state);
+      diorama.clearSelection();
+      hud.showConfirmButton(false);
+      hud.sync(null);
+    },
+    toggleTool: (tool) => {
+      hud.dockTab = tool === 'tower' ? 'tower' : 'block';
+      if (state.tool === hud.dockTab) {
+        clearTool(state);
+      } else if (hud.dockTab === 'block' && (state.phase !== 'prep' || state.hand.length === 0)) {
+        clearTool(state);
+      } else {
+        setTool(state, hud.dockTab);
+      }
+      diorama.clearSelection();
+      hud.showConfirmButton(false);
       diorama.syncPreview();
       hud.sync(null);
     },
     setTool: (tool) => {
+      if (tool === 'block' || tool === 'tower') hud.dockTab = tool;
       setTool(state, tool);
       diorama.clearSelection();
       hud.showConfirmButton(false);
@@ -239,6 +278,13 @@ function boot(seed = Date.now() & 0xfffffff) {
     getBlockPreview: (col, row) => previewSelectedBlock(state, col, row),
     getTowerPreview: (col, row) => canPlaceTower(state, col, row, state.selectedTowerType),
     onCellClick: (col, row) => handleActionAt(col, row),
+    onCancelSelection: () => {
+      if (state.tool !== 'none') {
+        actions.cancelTool();
+      } else if (state.selectedTowerId != null) {
+        actions.closeInspector();
+      }
+    },
     onTouchSelect: () => hud.showConfirmButton(true),
     onPreviewChange: (preview) => hud.sync(preview),
     onCameraChange: (camState) => hud.updateCameraUI(camState),
@@ -316,6 +362,8 @@ window.addEventListener('keydown', (e) => {
   if (k === 'escape') {
     if (state.selectedTowerId != null) {
       window.ddApp?.actions.closeInspector();
+    } else if (state.tool !== 'none') {
+      window.ddApp?.actions.cancelTool();
     }
   } else if (k === 'r') {
     rotateSelection(state, 1);
@@ -328,18 +376,14 @@ window.addEventListener('keydown', (e) => {
     hud.updateCameraUI(diorama.getCameraState());
   } else if (['1', '2', '3', '4', '5'].includes(k)) {
     const idx = Number(k) - 1;
-    if (state.tool === 'tower') {
+    if (hud.dockTab === 'tower' || state.tool === 'tower') {
       const key = TOWER_KEYS[idx];
       if (key) window.ddApp?.actions.selectTowerType(key);
     } else if (idx < 3) {
-      selectHandCard(state, idx);
-      diorama.syncPreview();
-      hud.sync(diorama.currentPreview);
+      window.ddApp?.actions.selectCard(idx);
     }
   } else if (k === 't') {
-    setTool(state, state.tool === 'tower' ? 'block' : 'tower');
-    diorama.syncPreview();
-    hud.sync(diorama.currentPreview);
+    window.ddApp?.actions.toggleTool(hud.dockTab === 'tower' ? 'block' : 'tower');
   } else if (e.code === 'Space') {
     e.preventDefault();
     handleStartWave(false);

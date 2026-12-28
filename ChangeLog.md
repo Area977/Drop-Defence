@@ -1,5 +1,8 @@
 # ChangeLog — Drop Defence
 
+- **M2 UX Polish: Deselect / Inspect Mode (`tool: 'none'`) & Center-Screen Large Toast (`feat/v3-m2-towers-waves-runes`)** — *Date: 2026-12-28 | Time: 20:55:18 +08:00*
+  Added idle inspect mode (`tool: 'none'`) as default so neither walls nor towers stay permanently stuck to the cursor when orbiting the camera, inspecting terrain, or clicking existing towers (`✋ 檢視` button, click active tool/card again to toggle off, right-click or `Esc` to cancel, clean 1-tap inspect on mobile touch). Also moved `.hud-toast` to a brief, large, high-contrast center-screen alert (`clamp(20px, 2.8vw, 30px)`, `1.35s`–`1.5s`, zero overlap with `#wave-preview-pill`). Expanded `tests/core.test.mjs` to 21 passing assertions. — *by Antigravity*
+
 - **Fix `createStorybookTree` Duplicate Branch & Complete M2 Live Browser Playtest (`feat/v3-m2-towers-waves-runes`)** — *Date: 2026-12-28 | Time: 20:34:39 +08:00*
   Removed an accidental duplicated enemy `else if` block injected into `createStorybookTree` inside `src/render/meshes.js` that caused `ReferenceError: enemy is not defined` during WebGL initialization. Re-ran full interactive browser playtest at `http://127.0.0.1:8080/` with **0 console/page/network errors**: verified outdoor Low-Poly WebGL scene, `"下一波"` wording (zero `"開波"`), Next-Wave Preview pill, 5-tower build dock, 2×2 Mortar + 1×1 Arrow Tower placement, Tower Inspector (Lv.1→2 upgrade, targeting cycle, 70% sell calculation), Wave 1 combat & natural clear (`20/20` HP), 3-pick-1 Reward modal with paused timer, and `chain` rune socketing (live splash boost + 3D rune orb). Noted 1 minor non-blocking UI polish item: validation toast briefly overlaps `#wave-preview-pill`. — *by Antigravity*
 

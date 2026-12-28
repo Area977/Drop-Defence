@@ -50,6 +50,7 @@ export class HudController {
     this.lastInspectorKey = '';
     this.lastRewardKey = '';
     this.lastPreviewKey = '';
+    this.dockTab = 'block'; // keeps current tab visible when tool === 'none'
     this.renderShell();
   }
 
@@ -98,7 +99,7 @@ export class HudController {
 
       <aside class="inspector-panel hidden" id="inspector-panel"></aside>
 
-      <div class="hud-hint">拖曳旋轉 360° / 調仰角 45–55° · V 俯瞰 · R 轉方塊 · Space 下一波</div>
+      <div class="hud-hint">拖曳旋轉 / 調仰角 · 右鍵/Esc 取消點選 · V 俯瞰 · R 轉方塊 · Space 下一波</div>
       <div id="hud-toast" class="hud-toast" aria-live="polite"></div>
 
       <div id="hud-reward-overlay" class="hud-overlay hidden">
@@ -120,7 +121,8 @@ export class HudController {
       <footer class="hud-bottom">
         <div class="dock-panel">
           <div class="tool-toggle">
-            <button class="tool-btn active" id="tool-block">🧱 石牆 <small id="block-rem">3/3</small></button>
+            <button class="tool-btn active" id="tool-none" title="取消點選 / 檢視地形與點擊防禦塔 (Esc / 右鍵)">✋ 檢視</button>
+            <button class="tool-btn" id="tool-block">🧱 石牆 <small id="block-rem">3/3</small></button>
             <button class="tool-btn" id="tool-tower">🏰 建塔</button>
           </div>
           <div class="hand-bar" id="hand-bar"></div>
@@ -163,6 +165,7 @@ export class HudController {
     this.$compassArrow = this.root.querySelector('#compass-arrow');
     this.$speed = this.root.querySelector('#btn-speed');
     this.$mute = this.root.querySelector('#btn-mute');
+    this.$toolNone = this.root.querySelector('#tool-none');
     this.$toolBlock = this.root.querySelector('#tool-block');
     this.$blockRem = this.root.querySelector('#block-rem');
     this.$toolTower = this.root.querySelector('#tool-tower');
@@ -182,8 +185,9 @@ export class HudController {
     this.$compass.addEventListener('click', () => this.actions.resetNorth());
     this.$speed.addEventListener('click', () => this.actions.toggleSpeed());
     this.$mute.addEventListener('click', () => this.actions.toggleMute());
-    this.$toolBlock.addEventListener('click', () => this.actions.setTool('block'));
-    this.$toolTower.addEventListener('click', () => this.actions.setTool('tower'));
+    this.$toolNone.addEventListener('click', () => this.actions.cancelTool());
+    this.$toolBlock.addEventListener('click', () => this.actions.toggleTool('block'));
+    this.$toolTower.addEventListener('click', () => this.actions.toggleTool('tower'));
     this.$btnRotate.addEventListener('click', () => this.actions.rotateBlock());
     this.$btnConfirm.addEventListener('click', () => this.actions.confirmTouch());
     this.$btnWave.addEventListener('click', () => this.actions.startWave());
@@ -434,23 +438,23 @@ export class HudController {
 
     this.$speed.textContent = `${s.speed}×`;
     this.$blockRem.textContent = `${s.hand.length}/${s.blocksPerRound}`;
+    this.$toolNone.classList.toggle('active', s.tool === 'none');
     this.$toolBlock.classList.toggle('active', s.tool === 'block');
     this.$toolBlock.classList.toggle('depleted', s.phase !== 'prep' || s.hand.length === 0);
     this.$toolTower.classList.toggle('active', s.tool === 'tower');
     this.$btnRotate.style.display = s.tool === 'block' && s.phase === 'prep' && s.hand.length > 0 ? '' : 'none';
 
-    // NOTE: s.rotation is excluded from handKey so rotating a placed piece never spins bottom cards!
     const handKey =
-      s.tool === 'tower'
-        ? `tower|${s.selectedTowerType}|${s.gold}`
-        : `${s.phase}|${s.tool}|${s.selectedHandIndex}|${s.hand.map((c) => c.uid).join(',')}`;
+      this.dockTab === 'tower'
+        ? `tower|${s.tool}|${s.selectedTowerType}|${s.gold}`
+        : `block|${s.phase}|${s.tool}|${s.selectedHandIndex}|${s.hand.map((c) => c.uid).join(',')}`;
     if (handKey !== this.lastHandKey) {
       this.lastHandKey = handKey;
       this.$handBar.style.display = 'flex';
-      if (s.tool === 'tower') {
+      if (this.dockTab === 'tower') {
         this.$handBar.innerHTML = TOWER_KEYS.map((key, idx) => {
           const def = TOWERS[key];
-          const selected = key === s.selectedTowerType;
+          const selected = s.tool === 'tower' && key === s.selectedTowerType;
           const affordable = s.gold >= def.cost;
           return `
             <button class="tower-card ${selected ? 'selected' : ''} ${affordable ? '' : 'unaffordable'}" data-tower-key="${key}" title="${def.name}（${def.desc}）">
@@ -475,7 +479,7 @@ export class HudController {
         this.$handBar.innerHTML = s.hand
           .map(
             (card, idx) =>
-              `<button class="card-chip ${idx === s.selectedHandIndex ? 'selected' : ''}" data-idx="${idx}" title="選擇方塊 ${card.shapeId}">
+              `<button class="card-chip ${s.tool === 'block' && idx === s.selectedHandIndex ? 'selected' : ''}" data-idx="${idx}" title="選擇方塊 ${card.shapeId}">
                 ${makeMiniShapeSvg(card.shapeId)}
                 <span>${card.shapeId}</span>
               </button>`
@@ -526,13 +530,14 @@ export class HudController {
     this.$btnConfirm.classList.toggle('hidden', !visible);
   }
 
-  showToast(msg, tone = 'info') {
+  showToast(msg, tone = 'info', durationMs = null) {
     if (!msg) return;
+    const ms = durationMs ?? (tone === 'warn' ? 1500 : 1350);
     this.$toast.textContent = msg;
     this.$toast.className = `hud-toast show ${tone}`;
     clearTimeout(this.toastTimer);
     this.toastTimer = setTimeout(() => {
       this.$toast.classList.remove('show');
-    }, 2200);
+    }, ms);
   }
 }
