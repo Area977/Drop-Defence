@@ -425,6 +425,7 @@ export class HudController {
     this.$tabBlock.classList.toggle('active', this.openTab === 'block');
     this.$tabBlock.classList.toggle('depleted', s.phase !== 'prep' || s.hand.length === 0);
     this.$tabTower.classList.toggle('active', this.openTab === 'tower');
+    this.$tabTower.classList.toggle('depleted', s.phase !== 'prep');
 
     if (!this.openTab) {
       this.$trayPopover.classList.add('tray-hidden');
@@ -475,8 +476,18 @@ export class HudController {
         });
       }
     } else {
-      this.$trayTitle.textContent = '🏰 防禦塔分頁（拖曳至石牆放手建造）';
       this.$trayRotate.classList.add('hidden');
+      if (s.phase === 'combat') {
+        this.$trayTitle.textContent = '🏰 防禦塔分頁（守城中不可新建）';
+        this.$trayCards.innerHTML = `<div class="hand-status">守城中 — 僅可點擊場上防禦塔升級，守完本波後可再建造</div>`;
+        return;
+      }
+      if (s.phase === 'reward') {
+        this.$trayTitle.textContent = '🏰 防禦塔分頁';
+        this.$trayCards.innerHTML = `<div class="hand-status">請先選擇波次獎勵</div>`;
+        return;
+      }
+      this.$trayTitle.textContent = '🏰 防禦塔分頁（拖曳至石牆放手建造）';
       this.$trayCards.innerHTML = TOWER_KEYS.map((key) => {
         const def = TOWERS[key];
         const affordable = s.gold >= def.cost;

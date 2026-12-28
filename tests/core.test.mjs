@@ -598,4 +598,32 @@ import {
   console.log('PASS: idle inspect tool (none) & toggle deselection for walls and towers');
 }
 
+// 22. Combat phase forbids placing NEW towers (1x1 and 2x2) while still allowing upgrades of existing towers
+{
+  const state = createGameState({ preset: 'solo', seed: 190 });
+  state.gold = 500;
+  for (const [c, r] of [[4, 4], [5, 4], [4, 5], [5, 5], [8, 4]]) {
+    state.grid[cellIndex(c, r, state.cols)] = CELL.WALL;
+  }
+  const built = placeTower(state, 8, 4, 'arrow');
+  assert.equal(built.ok, true, 'Must allow placing tower during prep');
+
+  assert.equal(startNextWave(state).ok, true);
+  assert.equal(state.phase, 'combat');
+
+  const tryArrow = placeTower(state, 4, 4, 'arrow');
+  assert.equal(tryArrow.ok, false, 'Cannot build new 1x1 tower during combat');
+  assert.match(tryArrow.reason, /守城階段/);
+  assert.equal(canPlaceTower(state, 4, 4, 'arrow').ok, false);
+
+  const tryMortar = placeTower(state, 4, 4, 'mortar');
+  assert.equal(tryMortar.ok, false, 'Cannot build new 2x2 mortar during combat');
+  assert.match(tryMortar.reason, /守城階段/);
+
+  const upgraded = upgradeTower(state, built.tower.id);
+  assert.equal(upgraded.ok, true, 'Must still allow upgrading already-built towers during combat');
+  assert.equal(built.tower.level, 2);
+  console.log('PASS: combat forbids new tower placement while permitting upgrades of existing towers');
+}
+
 console.log('ALL CORE TESTS PASSED');

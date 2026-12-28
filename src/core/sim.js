@@ -515,6 +515,22 @@ export function canPlaceTower(state, col, row, towerType = 'arrow') {
   const centerX = col + (footprint - 1) * 0.5;
   const centerZ = row + (footprint - 1) * 0.5;
 
+  if (state.phase !== 'prep') {
+    return {
+      ok: false,
+      reason:
+        state.phase === 'combat'
+          ? '守城階段無法建造防禦塔（僅可升級已建塔）'
+          : state.phase === 'reward'
+            ? '請先選擇波次獎勵'
+            : '目前無法建造防禦塔',
+      def,
+      cells,
+      centerX,
+      centerZ,
+    };
+  }
+
   for (const c of cells) {
     if (c.col < 0 || c.col >= state.cols || c.row < 0 || c.row >= state.rows) {
       return {

@@ -1,5 +1,8 @@
 # ChangeLog — Drop Defence
 
+- **Fix: Forbid New Tower Placement During Combat (`feat/v3-m2-towers-waves-runes`)** — *Date: 2026-12-29 | Time: 00:05:41 +08:00*
+  Enforced strict Prep vs Combat phase separation so new towers (1×1 and 2×2 `mortar`) can only be built during `prep` (`canPlaceTower` / `placeTower` in `src/core/sim.js`, drag guard in `src/main.js`, and collapsed/disabled tower tray during `combat` in `src/ui/hud.js`), while still allowing players to click and upgrade already-built towers with gold during `combat`. Added Test #22 in `tests/core.test.mjs` (22 passing assertions) and updated `docs/GDD.md` (`D-011`). — *by Antigravity*
+
 - **M2 Camera Reset Slider Sync & Clean Exit Tab Close (`feat/v3-m2-towers-waves-runes`)** — *Date: 2026-12-28 | Time: 23:24:25 +08:00*
   Exposed `resetting` from `DioramaRenderer.getCameraState()` so the pitch slider (`#slider-elev`) blurs and smoothly interpolates back to `55°` during post-wave mechanical resets (verified `45 → 50 → 53 → 55` in live browser). Removed `window.open('', '_self')?.close()` in `confirmExit()` so closing calls `window.close()` cleanly without reloading `_self`; confirmed via HTTP server logs (`task-120.log`) that clicking `離開遊戲 → 是` actually closed the tab directly in the test browser (with `#closed-screen` fallback when browsers block `window.close()`). — *by Antigravity*
 

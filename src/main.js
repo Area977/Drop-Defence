@@ -36,11 +36,12 @@ let exitConfirmOpen = false;
 const heldKeys = new Set();
 
 function handleStartWave(isTimeout = false) {
+  if (activeDrag) cancelActiveDrag();
   const res = startNextWave(state, { isTimeout });
   if (res.ok) {
     if (res.isBossWave) sfx.bossAlert();
     else sfx.waveStart();
-    if (hud.openTab === 'block') hud.setOpenTab(null);
+    if (hud.openTab) hud.setOpenTab(null);
     diorama.clearDragPreview();
     diorama.syncPreview();
     const discardNote = res.discarded > 0 ? `（已銷毀 ${res.discarded} 件未用方塊）` : '';
@@ -90,6 +91,11 @@ function startCardDrag(e, payload) {
     if (payload.handIndex < 0 || payload.handIndex >= state.hand.length) return;
     state.selectedHandIndex = payload.handIndex;
   } else if (payload.kind === 'tower') {
+    if (state.phase !== 'prep') {
+      sfx.blockInvalid();
+      hud.showToast('守城階段無法建造防禦塔（僅可點擊已建塔升級）', 'warn');
+      return;
+    }
     state.selectedTowerType = payload.towerType;
   }
 
