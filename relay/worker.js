@@ -1,10 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
 
 const LOBBY_GRACE_MS = 90_000;
-const MATCH_GRACE_MS = 20_000;
+const MATCH_GRACE_MS = 45_000;
 const ENDED_TTL_MS = 300_000;
 const STALE_SOCKET_MS = 45_000;
-const MAX_MESSAGE_BYTES = 32768;
+const MAX_MESSAGE_BYTES = 65536;
 const ALLOWED_MONSTERS = new Set(["goblin", "orc", "slime", "bat"]);
 
 const CORS_HEADERS = {

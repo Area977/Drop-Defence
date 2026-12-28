@@ -68,29 +68,55 @@ export class CoopClient {
     this.reconnectTimer = null;
     this.reconnectAttempts = 0;
     this.heartbeatTimer = null;
+    this.livenessTimer = null;
     this.lastPingAt = 0;
     this.lastRxAt = 0;
     this.rttMs = null;
 
-    this._onVisibility = () => {
-      if (document.visibilityState === 'visible' && !this.manualClose && this.code && this.role) {
-        if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-          this._scheduleReconnect(120, true);
+    this._onForeground = () => {
+      if (this.manualClose || !this.code || !this.role) return;
+      if (!this.isOpen) {
+        this._scheduleReconnect(80, true);
+        return;
+      }
+      const rxSnapshot = this.lastRxAt;
+      this.lastPingAt = Date.now();
+      try {
+        this.ws.send('ping');
+      } catch {
+        this._scheduleReconnect(80, true);
+        return;
+      }
+      if (this.livenessTimer) clearTimeout(this.livenessTimer);
+      const probedWs = this.ws;
+      this.livenessTimer = setTimeout(() => {
+        this.livenessTimer = null;
+        if (this.ws !== probedWs || this.manualClose) return;
+        if (this.lastRxAt <= rxSnapshot) {
+          try {
+            probedWs.close(4001, 'foreground-stale');
+          } catch {}
         }
+      }, 3500);
+    };
+
+    this._onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        this._onForeground();
       }
     };
+    this._onPageShow = () => {
+      this._onForeground();
+    };
     this._onOnline = () => {
-      if (!this.manualClose && this.code && this.role) {
-        if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-          this._scheduleReconnect(120, true);
-        }
-      }
+      this._onForeground();
     };
 
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', this._onVisibility);
     }
     if (typeof window !== 'undefined') {
+      window.addEventListener('pageshow', this._onPageShow);
       window.addEventListener('online', this._onOnline);
     }
   }
@@ -289,6 +315,10 @@ export class CoopClient {
 
   _clearTimers() {
     this._stopHeartbeat();
+    if (this.livenessTimer) {
+      clearTimeout(this.livenessTimer);
+      this.livenessTimer = null;
+    }
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -315,6 +345,8 @@ export class CoopClient {
   }
 
   sendSync(snap, events = [], full = false) {
+    if (!this.isOpen) return false;
+    if (!full && this.ws.bufferedAmount > 48000) return false;
     return this.sendJson({
       type: 'coop_sync',
       full: !!full,
@@ -376,6 +408,7 @@ export class CoopClient {
       document.removeEventListener('visibilitychange', this._onVisibility);
     }
     if (typeof window !== 'undefined') {
+      window.removeEventListener('pageshow', this._onPageShow);
       window.removeEventListener('online', this._onOnline);
     }
   }

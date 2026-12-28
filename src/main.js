@@ -321,6 +321,9 @@ function handleRemoteGuestAction(msg) {
   let res = { ok: false, reason: '無效操作' };
 
   switch (msg.action) {
+    case 'request_sync':
+      hostPushSync({ full: true });
+      return;
     case 'place_block':
       res = placeSelectedBlock(state, Number(p.col), Number(p.row), {
         playerIndex: 1,
@@ -457,6 +460,7 @@ function ensureCoopClient() {
         hud.setNetMeta({ peerDisconnected: false });
         hostPushSync({ full: true });
       } else {
+        coopClient.sendAction('request_sync');
         hud.showToast('已重新連線至房間！', 'good');
       }
     },
@@ -539,14 +543,36 @@ function disconnectCoop() {
   });
 }
 
+function fallbackCopyText(text, okMsg) {
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    ta.style.top = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    if (ok) {
+      hud.showToast(okMsg, 'good');
+      return;
+    }
+  } catch {}
+  hud.showToast(`請手動複製：${text}`, 'info', 2500);
+}
+
 function copyText(text, okMsg) {
   if (navigator.clipboard?.writeText) {
     navigator.clipboard.writeText(text).then(
       () => hud.showToast(okMsg, 'good'),
-      () => hud.showToast(`請手動複製：${text}`, 'info', 2500)
+      () => fallbackCopyText(text, okMsg)
     );
   } else {
-    hud.showToast(`請手動複製：${text}`, 'info', 2500);
+    fallbackCopyText(text, okMsg);
   }
 }
 
@@ -882,6 +908,7 @@ function boot({
     onCameraChange: (camState) => hud.updateCameraUI(camState),
     onCameraTick: (camState) => hud.updateCameraUI(camState),
   });
+  diorama.setRemoteClient(online && localPlayerIndex === 1);
   hud.updateCameraUI(diorama.getCameraState());
 
   window.ddApp = { state, diorama, actions, hud };

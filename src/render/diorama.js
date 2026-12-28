@@ -66,13 +66,24 @@ export class DioramaRenderer {
     this.enemyMeshes = new Map();
     this.projectileMeshes = new Map();
     this.particles = [];
+    this.particleMaterials = new Map();
     this.rings = [];
     this.arcs = [];
     this.portalRings = [];
 
+    this.isMobile =
+      typeof window !== 'undefined' &&
+      (Boolean(window.matchMedia?.('(pointer: coarse)')?.matches) ||
+        /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent || ''));
+    this.isRemoteClient = false;
+
     this.initScene();
     this.buildBoard();
     this.bindEvents();
+  }
+
+  setRemoteClient(flag) {
+    this.isRemoteClient = !!flag;
   }
 
   gridToWorld(col, row, y = 0) {
@@ -106,7 +117,7 @@ export class DioramaRenderer {
       antialias: true,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.25 : 1.5));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap; // soft since r182
@@ -140,7 +151,8 @@ export class DioramaRenderer {
     const sun = new THREE.DirectionalLight(0xfff5db, 2.75);
     sun.position.set(14, 26, 13);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    const shadowSize = this.isMobile ? 1024 : 2048;
+    sun.shadow.mapSize.set(shadowSize, shadowSize);
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.035;
     const sc = sun.shadow.camera;
@@ -239,6 +251,13 @@ export class DioramaRenderer {
     this.projGeo = new THREE.SphereGeometry(0.11, 8, 6);
     this.mortarShellGeo = new THREE.SphereGeometry(0.19, 10, 8);
     this.particleGeo = new THREE.BoxGeometry(0.12, 0.12, 0.12);
+    this.projMaterials = {
+      arrow: new THREE.MeshBasicMaterial({ color: 0x0ea5e9 }),
+      frost: new THREE.MeshBasicMaterial({ color: 0x7be8ff }),
+      flame: new THREE.MeshBasicMaterial({ color: 0xff7838 }),
+      arcane: new THREE.MeshBasicMaterial({ color: 0xc482ff }),
+      mortar: new THREE.MeshBasicMaterial({ color: 0x2e313d }),
+    };
     this.tmpColor = new THREE.Color();
     this.tmpTintColor = new THREE.Color();
 
@@ -785,8 +804,18 @@ export class DioramaRenderer {
   }
 
   spawnBurst(wx, wy, wz, colorHex, count = 8) {
-    const mat = new THREE.MeshBasicMaterial({ color: colorHex });
-    for (let i = 0; i < count; i++) {
+    const maxParticles = this.isMobile ? 28 : 80;
+    const budget = maxParticles - this.particles.length;
+    if (budget <= 0) return;
+    const desired = this.isMobile ? Math.max(2, Math.round(count * 0.5)) : count;
+    const actualCount = Math.min(desired, budget);
+
+    let mat = this.particleMaterials.get(colorHex);
+    if (!mat) {
+      mat = new THREE.MeshBasicMaterial({ color: colorHex });
+      this.particleMaterials.set(colorHex, mat);
+    }
+    for (let i = 0; i < actualCount; i++) {
       const m = new THREE.Mesh(this.particleGeo, mat);
       m.position.set(wx, wy, wz);
       const angle = Math.random() * Math.PI * 2;
@@ -945,8 +974,21 @@ export class DioramaRenderer {
       liveEnemyIds.add(e.id);
       const entry = this.ensureEnemyMesh(e);
       const bounce = Math.abs(Math.sin(e.travelled * 4.6)) * (e.isBoss ? 0.05 : 0.075);
-      entry.group.position.copy(this.gridToWorld(e.x, e.z, bounce));
-      entry.bodyGroup.rotation.y = e.heading ?? 0;
+      const targetPos = this.gridToWorld(e.x, e.z, bounce);
+      const targetHeading = e.heading ?? 0;
+      if (!entry.initialized || !this.isRemoteClient || entry.group.position.distanceToSquared(targetPos) > 6.25) {
+        entry.group.position.copy(targetPos);
+        entry.bodyGroup.rotation.y = targetHeading;
+        entry.initialized = true;
+      } else {
+        const lerpAlpha = Math.min(1, dt * 15);
+        entry.group.position.lerp(targetPos, lerpAlpha);
+        const diff = Math.atan2(
+          Math.sin(targetHeading - entry.bodyGroup.rotation.y),
+          Math.cos(targetHeading - entry.bodyGroup.rotation.y)
+        );
+        entry.bodyGroup.rotation.y += diff * lerpAlpha;
+      }
       entry.hpBarGroup.quaternion.copy(this.camera.quaternion);
       const ratio = Math.max(0.02, e.hp / Math.max(1, e.maxHp));
       entry.hpFill.scale.x = ratio;
@@ -980,40 +1022,33 @@ export class DioramaRenderer {
       if (!liveEnemyIds.has(id)) {
         this.enemyGroup.remove(entry.group);
         for (const mat of entry.tintMaterials) mat.dispose();
+        if (entry.hpFill?.material) entry.hpFill.material.dispose();
         this.enemyMeshes.delete(id);
       }
     }
 
-    // Sync projectiles styled by tower type
+    // Sync projectiles styled by tower type (reuse shared materials)
     const liveProjIds = new Set();
     for (const p of this.state.projectiles) {
       liveProjIds.add(p.id);
       let m = this.projectileMeshes.get(p.id);
+      const targetPos = this.gridToWorld(p.x, p.z, p.y);
       if (!m) {
         const isMortar = p.towerType === 'mortar';
-        const projColor =
-          p.towerType === 'frost'
-            ? 0x7be8ff
-            : p.towerType === 'flame'
-              ? 0xff7838
-              : p.towerType === 'arcane'
-                ? 0xc482ff
-                : isMortar
-                  ? 0x2e313d
-                  : 0x0ea5e9;
-        m = new THREE.Mesh(
-          isMortar ? this.mortarShellGeo : this.projGeo,
-          new THREE.MeshBasicMaterial({ color: projColor })
-        );
+        const sharedMat = this.projMaterials[p.towerType] || this.projMaterials.arrow;
+        m = new THREE.Mesh(isMortar ? this.mortarShellGeo : this.projGeo, sharedMat);
+        m.position.copy(targetPos);
         this.projectileMeshes.set(p.id, m);
         this.projGroup.add(m);
+      } else if (!this.isRemoteClient || m.position.distanceToSquared(targetPos) > 9.0) {
+        m.position.copy(targetPos);
+      } else {
+        m.position.lerp(targetPos, Math.min(1, dt * 20));
       }
-      m.position.copy(this.gridToWorld(p.x, p.z, p.y));
     }
     for (const [id, m] of this.projectileMeshes.entries()) {
       if (!liveProjIds.has(id)) {
         this.projGroup.remove(m);
-        if (m.material) m.material.dispose();
         this.projectileMeshes.delete(id);
       }
     }
@@ -1236,6 +1271,14 @@ export class DioramaRenderer {
     }
     this.activePathLayer.dispose();
     this.previewPathLayer.dispose();
+    for (const mat of Object.values(this.projMaterials || {})) mat.dispose();
+    for (const mat of this.particleMaterials.values()) mat.dispose();
+    this.particleMaterials.clear();
+    this.previewBoxGeo?.dispose();
+    this.padGeo?.dispose();
+    this.projGeo?.dispose();
+    this.mortarShellGeo?.dispose();
+    this.particleGeo?.dispose();
     if (this.envTex) this.envTex.dispose();
     this.renderer.dispose();
   }

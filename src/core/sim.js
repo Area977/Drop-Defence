@@ -1621,16 +1621,11 @@ export function exportCoopSnapshot(state, { full = false } = {}) {
   const compactEnemies = state.enemies.map((e) => ({
     id: e.id,
     type: e.type,
-    name: e.name,
-    icon: e.icon,
     x: Math.round(e.x * 100) / 100,
     z: Math.round(e.z * 100) / 100,
     heading: Math.round((e.heading || 0) * 100) / 100,
     hp: Math.round(e.hp * 10) / 10,
     maxHp: e.maxHp,
-    color: e.color,
-    scale: e.scale,
-    isBoss: !!e.isBoss,
     travelled: Math.round((e.travelled || 0) * 100) / 100,
     hitFlash: e.hitFlash > 0 ? 0.14 : 0,
     slowTimer: e.slowTimer > 0 ? 1 : 0,
@@ -1805,7 +1800,21 @@ export function applyCoopSnapshot(state, snap, localPlayerIndex = 1) {
   if (typeof snap.speed === 'number') state.speed = snap.speed;
   if (typeof snap.prepTimeRemaining === 'number') state.prepTimeRemaining = snap.prepTimeRemaining;
   if (typeof snap.coopBlockTurnIndex === 'number') state.coopBlockTurnIndex = snap.coopBlockTurnIndex;
-  if (Array.isArray(snap.enemies)) state.enemies = snap.enemies.map((e) => ({ ...e, dead: false, reachedCore: false }));
+  if (Array.isArray(snap.enemies)) {
+    state.enemies = snap.enemies.map((e) => {
+      const def = ENEMIES[e.type] || {};
+      return {
+        ...e,
+        name: e.name ?? def.name ?? e.type,
+        icon: e.icon ?? def.icon ?? '👾',
+        color: e.color ?? def.color ?? '#c92238',
+        scale: e.scale ?? def.scale ?? 1,
+        isBoss: e.isBoss ?? !!def.isBoss,
+        dead: false,
+        reachedCore: false,
+      };
+    });
+  }
   if (Array.isArray(snap.projectiles)) state.projectiles = snap.projectiles.map((p) => ({ ...p, done: false }));
 
   syncLocalPlayerView(state, localPlayerIndex);

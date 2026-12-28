@@ -24,6 +24,7 @@ function getSharedGeos() {
     wallMerlon: new THREE.BoxGeometry(0.19, 0.14, 0.19),
     wallPad: new THREE.BoxGeometry(0.54, 0.04, 0.54),
     hpBg: new THREE.PlaneGeometry(0.68, 0.12),
+    hpBgMat: new THREE.MeshBasicMaterial({ color: 0x1a1e2e, side: THREE.DoubleSide }),
     hpFill: new THREE.PlaneGeometry(0.62, 0.072),
   };
   return sharedGeos;
@@ -916,10 +917,7 @@ export function createEnemyMesh(enemy) {
   if (enemy.isBoss) {
     hpBarGroup.scale.set(1.5, 1.35, 1);
   }
-  const bg = new THREE.Mesh(
-    geos.hpBg,
-    new THREE.MeshBasicMaterial({ color: 0x1a1e2e, side: THREE.DoubleSide })
-  );
+  const bg = new THREE.Mesh(geos.hpBg, geos.hpBgMat);
   const hpFill = new THREE.Mesh(
     geos.hpFill,
     new THREE.MeshBasicMaterial({ color: 0x45f086, side: THREE.DoubleSide })
