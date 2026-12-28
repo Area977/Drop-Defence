@@ -84,7 +84,11 @@ import {
   assert.equal(new Set(mainColors).size, 7, 'All 7 tetrominoes must have unique main colors');
   assert.equal(new Set(capColors).size, 7, 'All 7 tetrominoes must have unique cap colors');
   assert.equal(new Set(baseColors).size, 7, 'All 7 tetrominoes must have unique base colors');
-  console.log('PASS: all 7 tetrominoes have distinct unique colors');
+  const expectedLabels = { I: 'I形', O: '方形', T: 'T形', S: 'S形', Z: 'Z形', J: 'J形', L: 'L形' };
+  for (const k of TETROMINO_KEYS) {
+    assert.equal(TETROMINOES[k].label, expectedLabels[k], `Tetromino ${k} must have Chinese label ${expectedLabels[k]}`);
+  }
+  console.log('PASS: all 7 tetrominoes have distinct unique colors & Chinese shape labels');
 }
 
 // 3. Rotation normalizes offsets to start at (0,0) bounding box

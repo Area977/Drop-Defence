@@ -83,6 +83,7 @@ export const MAP_PRESETS = Object.freeze({
 export const TETROMINOES = Object.freeze({
   I: Object.freeze({
     id: 'I',
+    label: 'I形',
     color: '#2ea7e8',
     capColor: '#70ceff',
     baseColor: '#1c6b9c',
@@ -90,6 +91,7 @@ export const TETROMINOES = Object.freeze({
   }),
   O: Object.freeze({
     id: 'O',
+    label: '方形',
     color: '#f0b92b',
     capColor: '#ffe073',
     baseColor: '#ad7b0e',
@@ -97,6 +99,7 @@ export const TETROMINOES = Object.freeze({
   }),
   T: Object.freeze({
     id: 'T',
+    label: 'T形',
     color: '#9b59d6',
     capColor: '#c894f7',
     baseColor: '#5e2e8c',
@@ -104,6 +107,7 @@ export const TETROMINOES = Object.freeze({
   }),
   S: Object.freeze({
     id: 'S',
+    label: 'S形',
     color: '#1cc49c',
     capColor: '#66ebd0',
     baseColor: '#0e7d63',
@@ -111,6 +115,7 @@ export const TETROMINOES = Object.freeze({
   }),
   Z: Object.freeze({
     id: 'Z',
+    label: 'Z形',
     color: '#e8485a',
     capColor: '#ff8796',
     baseColor: '#992130',
@@ -118,6 +123,7 @@ export const TETROMINOES = Object.freeze({
   }),
   J: Object.freeze({
     id: 'J',
+    label: 'J形',
     color: '#4466e8',
     capColor: '#859eff',
     baseColor: '#263c99',
@@ -125,6 +131,7 @@ export const TETROMINOES = Object.freeze({
   }),
   L: Object.freeze({
     id: 'L',
+    label: 'L形',
     color: '#f27b2c',
     capColor: '#ffad70',
     baseColor: '#a84a0e',

@@ -54,6 +54,7 @@ export class DioramaRenderer {
 
     this.hoveredCell = null;
     this.selectedCell = null;
+    this.dragPreview = null; // { kind: 'block' | 'tower', handIndex?, towerType?, cell }
     this.currentPreview = null;
     this.previewTowerInfo = null;
     this.dragState = null;
@@ -422,136 +423,73 @@ export class DioramaRenderer {
     this.wallGroup.add(g);
   }
 
+  setDragPreview(dragPreview) {
+    this.dragPreview = dragPreview || null;
+    this.syncPreview();
+  }
+
+  clearDragPreview() {
+    if (!this.dragPreview) return;
+    this.dragPreview = null;
+    this.syncPreview();
+  }
+
   syncPreview() {
     for (let i = this.previewGroup.children.length - 1; i >= 0; i--) {
       const child = this.previewGroup.children[i];
       this.previewGroup.remove(child);
-      if (child.geometry && child.geometry !== this.previewBoxGeo) child.geometry.dispose();
+      if (child.geometry && child.geometry !== this.previewBoxGeo && child.geometry !== this.padGeo) {
+        child.geometry.dispose();
+      }
       if (child.material) child.material.dispose();
     }
     this.previewPathLayer.setPaths(null, (c, r, y) => this.gridToWorld(c, r, y));
     this.activePathLayer.resetOpacity();
     this.hideRange();
 
-    const selectedTower =
-      this.state.selectedTowerId != null
-        ? this.state.towers.find((t) => t.id === this.state.selectedTowerId)
-        : null;
-
-    const anchor = this.selectedCell || this.hoveredCell;
-    if (!anchor) {
-      this.currentPreview = null;
-      this.previewTowerInfo = null;
-      if (selectedTower) {
-        const sStats = computeTowerStats(this.state, selectedTower);
-        this.showRangeAt(
-          selectedTower.centerX ?? selectedTower.col,
-          selectedTower.centerZ ?? selectedTower.row,
-          sStats.range,
-          true
-        );
-      }
-      this.callbacks.onPreviewChange?.(null);
-      return;
-    }
-
-    const hoverIdx = cellIndex(anchor.col, anchor.row, this.state.cols);
-    const existingTowerId = this.state.towerGrid[hoverIdx];
-    const existingTower =
-      existingTowerId !== -1 ? this.state.towers.find((t) => t.id === existingTowerId) : null;
-
-    if (this.state.tool === 'none') {
-      this.currentPreview = null;
-      this.previewTowerInfo = null;
-      const rangeTarget = existingTower || selectedTower;
-      if (rangeTarget) {
-        const rStats = computeTowerStats(this.state, rangeTarget);
-        this.showRangeAt(
-          rangeTarget.centerX ?? rangeTarget.col,
-          rangeTarget.centerZ ?? rangeTarget.row,
-          rStats.range,
-          true
-        );
-      }
-      this.callbacks.onPreviewChange?.(null);
-      return;
-    }
-
-    if (this.state.tool === 'block') {
-      if (this.state.phase !== 'prep' || this.state.hand.length === 0) {
-        this.currentPreview = null;
-        const rangeTarget = existingTower || selectedTower;
-        if (rangeTarget) {
-          const rStats = computeTowerStats(this.state, rangeTarget);
-          this.showRangeAt(
-            rangeTarget.centerX ?? rangeTarget.col,
-            rangeTarget.centerZ ?? rangeTarget.row,
-            rStats.range,
-            true
-          );
+    // Active drag-and-drop preview from the bottom tray
+    if (this.dragPreview && this.dragPreview.cell) {
+      const anchor = this.dragPreview.cell;
+      if (this.dragPreview.kind === 'block') {
+        const preview = this.callbacks.getBlockPreview?.(anchor.col, anchor.row, this.dragPreview.handIndex);
+        this.currentPreview = preview || null;
+        if (!preview || !preview.cells || preview.cells.length === 0) {
+          this.callbacks.onPreviewChange?.(null);
+          return;
         }
-        this.callbacks.onPreviewChange?.(null);
-        return;
-      }
-      const preview = this.callbacks.getBlockPreview?.(anchor.col, anchor.row);
-      this.currentPreview = preview;
-      if (!preview || !preview.cells || preview.cells.length === 0) {
-        const rangeTarget = existingTower || selectedTower;
-        if (rangeTarget) {
-          const rStats = computeTowerStats(this.state, rangeTarget);
-          this.showRangeAt(
-            rangeTarget.centerX ?? rangeTarget.col,
-            rangeTarget.centerZ ?? rangeTarget.row,
-            rStats.range,
-            true
-          );
+        const tint = preview.ok ? new THREE.Color(preview.color) : new THREE.Color(0xff364c);
+        const mat = new THREE.MeshStandardMaterial({
+          color: tint,
+          emissive: tint,
+          emissiveIntensity: preview.ok ? 0.35 : 0.6,
+          transparent: true,
+          opacity: preview.ok ? 0.66 : 0.6,
+          depthWrite: false,
+        });
+        for (const c of preview.cells) {
+          if (c.col < 0 || c.col >= this.state.cols || c.row < 0 || c.row >= this.state.rows) continue;
+          const m = new THREE.Mesh(this.previewBoxGeo, mat);
+          m.position.copy(this.gridToWorld(c.col, c.row, WALL_HEIGHT / 2 + 0.05));
+          this.previewGroup.add(m);
         }
-        this.callbacks.onPreviewChange?.(preview || null);
+        if (preview.ok && preview.paths) {
+          this.activePathLayer.setOpacity(0.24);
+          this.previewPathLayer.setPaths(preview.paths, (c, r, y) => this.gridToWorld(c, r, y));
+        }
+        this.callbacks.onPreviewChange?.(preview);
         return;
       }
 
-      // Valid ghost uses that tetromino's own unique color; invalid ghost turns vivid crimson
-      const tint = preview.ok ? new THREE.Color(preview.color) : new THREE.Color(0xff364c);
-      const mat = new THREE.MeshStandardMaterial({
-        color: tint,
-        emissive: tint,
-        emissiveIntensity: preview.ok ? 0.35 : 0.6,
-        transparent: true,
-        opacity: preview.ok ? 0.62 : 0.58,
-        depthWrite: false,
-      });
-
-      for (const c of preview.cells) {
-        if (c.col < 0 || c.col >= this.state.cols || c.row < 0 || c.row >= this.state.rows) continue;
-        const m = new THREE.Mesh(this.previewBoxGeo, mat);
-        m.position.copy(this.gridToWorld(c.col, c.row, WALL_HEIGHT / 2 + 0.05));
-        this.previewGroup.add(m);
-      }
-
-      if (preview.ok && preview.paths) {
-        this.activePathLayer.setOpacity(0.24);
-        this.previewPathLayer.setPaths(preview.paths, (c, r, y) => this.gridToWorld(c, r, y));
-      }
-      this.callbacks.onPreviewChange?.(preview);
-    } else {
-      // Tower tool: inspect existing tower range OR preview new 1x1 / 2x2 tower placement
-      const check = this.callbacks.getTowerPreview?.(anchor.col, anchor.row);
-      this.previewTowerInfo = check;
-      const def = TOWERS[this.state.selectedTowerType] || TOWERS.arrow;
-
-      if (existingTower) {
-        const eStats = computeTowerStats(this.state, existingTower);
-        this.showRangeAt(
-          existingTower.centerX ?? existingTower.col,
-          existingTower.centerZ ?? existingTower.row,
-          eStats.range,
-          true
-        );
-      } else {
+      if (this.dragPreview.kind === 'tower') {
+        const tType = this.dragPreview.towerType || this.state.selectedTowerType;
+        const check = this.callbacks.getTowerPreview?.(anchor.col, anchor.row, tType);
+        this.previewTowerInfo = check;
+        const def = TOWERS[tType] || TOWERS.arrow;
         const footprint = def.footprint || 1;
         const cells = check?.cells || [{ col: anchor.col, row: anchor.row }];
         const cx = check?.centerX ?? anchor.col + (footprint - 1) * 0.5;
         const cz = check?.centerZ ?? anchor.row + (footprint - 1) * 0.5;
+
         const padMat = new THREE.MeshBasicMaterial({
           color: check?.ok ? 0x16a8ff : 0xff3b52,
           transparent: true,
@@ -589,9 +527,37 @@ export class DioramaRenderer {
         this.previewGroup.add(ghost);
         const previewRange = def.range + (this.state.modifiers?.rangeBonus || 0);
         this.showRangeAt(cx, cz, previewRange, !!check?.ok);
+        this.callbacks.onPreviewChange?.(null);
+        return;
       }
-      this.callbacks.onPreviewChange?.(null);
     }
+
+    // Idle inspect state: NEVER show a lingering ghost — only show range of hovered/selected built tower
+    this.currentPreview = null;
+    this.previewTowerInfo = null;
+    const selectedTower =
+      this.state.selectedTowerId != null
+        ? this.state.towers.find((t) => t.id === this.state.selectedTowerId)
+        : null;
+    const hoverTower = this.hoveredCell
+      ? (() => {
+          const hIdx = cellIndex(this.hoveredCell.col, this.hoveredCell.row, this.state.cols);
+          const tid = this.state.towerGrid[hIdx];
+          return tid !== -1 ? this.state.towers.find((t) => t.id === tid) : null;
+        })()
+      : null;
+
+    const rangeTarget = hoverTower || selectedTower;
+    if (rangeTarget) {
+      const rStats = computeTowerStats(this.state, rangeTarget);
+      this.showRangeAt(
+        rangeTarget.centerX ?? rangeTarget.col,
+        rangeTarget.centerZ ?? rangeTarget.row,
+        rStats.range,
+        true
+      );
+    }
+    this.callbacks.onPreviewChange?.(null);
   }
 
   ensureTowerMesh(tower) {
@@ -1042,19 +1008,12 @@ export class DioramaRenderer {
 
       if (!dragged && (button === 0 || pointerType === 'touch')) {
         const cell = this.pickCell(e.clientX, e.clientY);
-        if (!cell) return;
-        if (pointerType === 'touch') {
-          if (this.state.tool === 'none') {
-            this.callbacks.onCellClick?.(cell.col, cell.row);
-          } else {
-            this.selectedCell = cell;
-            this.syncPreview();
-            this.callbacks.onTouchSelect?.(cell);
-          }
-        } else {
-          this.hoveredCell = cell;
-          this.callbacks.onCellClick?.(cell.col, cell.row);
+        if (!cell) {
+          this.callbacks.onEmptyClick?.();
+          return;
         }
+        this.hoveredCell = pointerType === 'touch' ? null : cell;
+        this.callbacks.onCellClick?.(cell.col, cell.row);
       }
     };
 

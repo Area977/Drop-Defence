@@ -1,9 +1,9 @@
-// Drop Defence v3.0 — M2 Towers, Runes, 3-Pick-1 Rewards & 12 Waves entry point
+// Drop Defence v3.0 — M2 Tabbed Pop-up Trays, Drag-and-Drop Placement & Cancel Zone entry point
 import * as THREE from 'three';
-import { RUNES, TARGETING_LABELS, TOWER_KEYS } from './core/constants.js';
+import { CELL, RUNES, TARGETING_LABELS } from './core/constants.js';
+import { cellIndex } from './core/pathfinding.js';
 import {
   canPlaceTower,
-  clearTool,
   createGameState,
   cycleTowerTargeting,
   drainEvents,
@@ -13,10 +13,7 @@ import {
   placeTower,
   previewSelectedBlock,
   rotateSelection,
-  selectHandCard,
   sellTower,
-  setSelectedTowerType,
-  setTool,
   socketRune,
   startNextWave,
   stepSimulation,
@@ -32,6 +29,7 @@ let state;
 let diorama;
 let hud;
 let timer;
+let activeDrag = null;
 const heldKeys = new Set();
 
 function handleStartWave(isTimeout = false) {
@@ -39,6 +37,8 @@ function handleStartWave(isTimeout = false) {
   if (res.ok) {
     if (res.isBossWave) sfx.bossAlert();
     else sfx.waveStart();
+    if (hud.openTab === 'block') hud.setOpenTab(null);
+    diorama.clearDragPreview();
     diorama.syncPreview();
     const discardNote = res.discarded > 0 ? `（已銷毀 ${res.discarded} 件未用方塊）` : '';
     const bonusNote = res.earlyBonus > 0 ? ` · 提早獎勵 +${res.earlyBonus}g` : '';
@@ -51,66 +51,150 @@ function handleStartWave(isTimeout = false) {
   hud.sync(diorama.currentPreview);
 }
 
-function handleActionAt(col, row) {
-  if (state.phase === 'reward') return;
-
+function handleCellClick(col, row) {
+  if (state.phase === 'reward' || activeDrag) return;
   const existing = getTowerAtCell(state, col, row);
+  state.selectedTowerId = existing ? existing.id : null;
+  diorama.syncPreview();
+  hud.sync(null);
+}
 
-  // Idle / Inspect mode: click tower to inspect, click elsewhere to dismiss inspector silently
-  if (state.tool === 'none') {
-    state.selectedTowerId = existing ? existing.id : null;
-    diorama.clearSelection();
-    diorama.syncPreview();
-    hud.showConfirmButton(false);
-    hud.sync(null);
-    return;
-  }
+function isOverCancelZone(clientX, clientY) {
+  if (!hud) return false;
+  const rect = hud.getCancelZoneRect();
+  const pad = 14;
+  return (
+    clientX >= rect.left - pad &&
+    clientX <= rect.right + pad &&
+    clientY >= rect.top - pad &&
+    clientY <= rect.bottom + pad
+  );
+}
 
-  // Clicking an existing tower opens its Inspector and clears active build ghost
-  if (existing && (state.tool === 'tower' || state.phase === 'combat' || state.hand.length === 0)) {
-    state.selectedTowerId = existing.id;
-    clearTool(state);
-    diorama.clearSelection();
-    diorama.syncPreview();
-    hud.showConfirmButton(false);
-    hud.sync(null);
-    return;
+function cancelActiveDrag() {
+  if (!activeDrag) return;
+  activeDrag = null;
+  diorama?.clearDragPreview();
+  hud?.setDraggingUI(false, false);
+  hud?.sync(null);
+}
+
+function startCardDrag(e, payload) {
+  if (!state || !diorama || !hud) return;
+  if (state.phase === 'reward' || state.phase === 'victory' || state.phase === 'defeat') return;
+  if (payload.kind === 'block') {
+    if (state.phase !== 'prep' || state.hand.length === 0) return;
+    if (payload.handIndex < 0 || payload.handIndex >= state.hand.length) return;
+    state.selectedHandIndex = payload.handIndex;
+  } else if (payload.kind === 'tower') {
+    state.selectedTowerType = payload.towerType;
   }
 
   state.selectedTowerId = null;
+  activeDrag = {
+    ...payload,
+    pointerId: e.pointerId,
+    startX: e.clientX,
+    startY: e.clientY,
+    lastX: e.clientX,
+    lastY: e.clientY,
+    moved: false,
+    overCancel: false,
+    cell: null,
+  };
+  hud.setDraggingUI(true, false, payload.label, e.clientX, e.clientY);
+  hud.sync(null);
+}
 
-  if (state.tool === 'block') {
-    const res = placeSelectedBlock(state, col, row);
+function handleDragMove(e) {
+  if (!activeDrag || e.pointerId !== activeDrag.pointerId) return;
+  activeDrag.lastX = e.clientX;
+  activeDrag.lastY = e.clientY;
+  if (!activeDrag.moved && Math.hypot(e.clientX - activeDrag.startX, e.clientY - activeDrag.startY) > 6) {
+    activeDrag.moved = true;
+  }
+
+  const overCancel = isOverCancelZone(e.clientX, e.clientY);
+  activeDrag.overCancel = overCancel;
+
+  if (overCancel) {
+    activeDrag.cell = null;
+    diorama.clearDragPreview();
+    hud.setDraggingUI(true, true, activeDrag.label, e.clientX, e.clientY);
+    return;
+  }
+
+  const pickY = e.pointerType === 'touch' ? e.clientY - 36 : e.clientY;
+  const cell = diorama.pickCell(e.clientX, pickY);
+  activeDrag.cell = cell;
+  hud.setDraggingUI(true, false, activeDrag.label, e.clientX, e.clientY);
+
+  if (cell) {
+    diorama.setDragPreview({
+      kind: activeDrag.kind,
+      handIndex: activeDrag.handIndex,
+      towerType: activeDrag.towerType,
+      cell,
+    });
+  } else {
+    diorama.clearDragPreview();
+  }
+}
+
+function handleDragEnd(e) {
+  if (!activeDrag || e.pointerId !== activeDrag.pointerId) return;
+  const drag = activeDrag;
+  activeDrag = null;
+  diorama.clearDragPreview();
+  hud.setDraggingUI(false, false);
+
+  // Silent cancel on pointercancel, drop in cancel zone, no real drag move, or outside grid
+  if (e.type === 'pointercancel' || drag.overCancel || !drag.moved || !drag.cell) {
+    hud.sync(null);
+    return;
+  }
+
+  if (drag.kind === 'block') {
+    state.selectedHandIndex = drag.handIndex;
+    const res = placeSelectedBlock(state, drag.cell.col, drag.cell.row);
     if (res.ok) {
       sfx.blockPlace();
       if (res.delta > 0) {
         hud.showToast(`路徑延長 +${res.delta} 格！（餘 ${res.remaining} 件）`, 'good');
       } else if (res.remaining === 0) {
-        hud.showToast('本回合方塊已用完，可架塔或點擊下一波', 'info');
+        hud.showToast('本回合方塊已用完', 'info');
       }
-      diorama.clearSelection();
-      hud.showConfirmButton(false);
+      if (state.hand.length === 0 && hud.openTab === 'block') {
+        hud.setOpenTab(null);
+      }
     } else {
       sfx.blockInvalid();
-      hud.showToast(res.reason || '無法放置', 'warn');
+      hud.showToast(res.reason || '無法放置石牆', 'warn');
     }
-  } else {
-    const res = placeTower(state, col, row, state.selectedTowerType);
+  } else if (drag.kind === 'tower') {
+    const idx = cellIndex(drag.cell.col, drag.cell.row, state.cols);
+    const isOnWall = state.grid[idx] === CELL.WALL;
+    // Per owner spec: dropping a tower onto empty ground cancels silently
+    if (!isOnWall) {
+      hud.sync(null);
+      return;
+    }
+    const res = placeTower(state, drag.cell.col, drag.cell.row, drag.towerType);
     if (res.ok) {
       sfx.towerPlace();
-      diorama.clearSelection();
-      hud.showConfirmButton(false);
     } else {
       sfx.blockInvalid();
-      hud.showToast(res.reason || '無法建塔', 'warn');
+      hud.showToast(res.reason || '無法建造防禦塔', 'warn');
     }
   }
+
   hud.sync(null);
 }
 
 function boot(seed = Date.now() & 0xfffffff) {
   if (diorama) diorama.dispose();
   if (timer) timer.dispose();
+  activeDrag = null;
   heldKeys.clear();
 
   state = createGameState({ preset: 'solo', seed });
@@ -141,52 +225,16 @@ function boot(seed = Date.now() & 0xfffffff) {
     rotateBlock: () => {
       rotateSelection(state, 1);
       sfx.rotate();
-      diorama.syncPreview();
-      hud.sync(diorama.currentPreview);
-    },
-    selectCard: (idx) => {
-      hud.dockTab = 'block';
-      selectHandCard(state, idx, { toggle: true });
-      diorama.clearSelection();
-      hud.showConfirmButton(false);
-      diorama.syncPreview();
-      hud.sync(diorama.currentPreview);
-    },
-    selectTowerType: (type) => {
-      hud.dockTab = 'tower';
-      setSelectedTowerType(state, type, { toggle: true });
-      diorama.clearSelection();
-      hud.showConfirmButton(false);
-      diorama.syncPreview();
-      hud.sync(null);
-    },
-    cancelTool: () => {
-      clearTool(state);
-      diorama.clearSelection();
-      hud.showConfirmButton(false);
-      hud.sync(null);
-    },
-    toggleTool: (tool) => {
-      hud.dockTab = tool === 'tower' ? 'tower' : 'block';
-      if (state.tool === hud.dockTab) {
-        clearTool(state);
-      } else if (hud.dockTab === 'block' && (state.phase !== 'prep' || state.hand.length === 0)) {
-        clearTool(state);
-      } else {
-        setTool(state, hud.dockTab);
+      if (activeDrag && activeDrag.kind === 'block' && activeDrag.cell) {
+        diorama.setDragPreview({
+          kind: 'block',
+          handIndex: activeDrag.handIndex,
+          cell: activeDrag.cell,
+        });
       }
-      diorama.clearSelection();
-      hud.showConfirmButton(false);
-      diorama.syncPreview();
-      hud.sync(null);
+      hud.sync(diorama.currentPreview);
     },
-    setTool: (tool) => {
-      if (tool === 'block' || tool === 'tower') hud.dockTab = tool;
-      setTool(state, tool);
-      diorama.clearSelection();
-      hud.showConfirmButton(false);
-      hud.sync(null);
-    },
+    startCardDrag: (e, payload) => startCardDrag(e, payload),
     closeInspector: () => {
       state.selectedTowerId = null;
       diorama.syncPreview();
@@ -263,11 +311,6 @@ function boot(seed = Date.now() & 0xfffffff) {
       setMuted(next);
       hud.setMuteIcon(next);
     },
-    confirmTouch: () => {
-      if (diorama.selectedCell) {
-        handleActionAt(diorama.selectedCell.col, diorama.selectedCell.row);
-      }
-    },
     startWave: () => handleStartWave(false),
     restart: () => boot(),
   };
@@ -275,17 +318,23 @@ function boot(seed = Date.now() & 0xfffffff) {
   hud = new HudController(hudRoot, state, actions);
 
   diorama = new DioramaRenderer(canvas, state, {
-    getBlockPreview: (col, row) => previewSelectedBlock(state, col, row),
-    getTowerPreview: (col, row) => canPlaceTower(state, col, row, state.selectedTowerType),
-    onCellClick: (col, row) => handleActionAt(col, row),
-    onCancelSelection: () => {
-      if (state.tool !== 'none') {
-        actions.cancelTool();
-      } else if (state.selectedTowerId != null) {
-        actions.closeInspector();
+    getBlockPreview: (col, row, handIndex) => {
+      if (typeof handIndex === 'number' && handIndex >= 0 && handIndex < state.hand.length) {
+        state.selectedHandIndex = handIndex;
       }
+      return previewSelectedBlock(state, col, row);
     },
-    onTouchSelect: () => hud.showConfirmButton(true),
+    getTowerPreview: (col, row, towerType) =>
+      canPlaceTower(state, col, row, towerType || state.selectedTowerType),
+    onCellClick: (col, row) => handleCellClick(col, row),
+    onEmptyClick: () => {
+      if (state.selectedTowerId != null) actions.closeInspector();
+    },
+    onCancelSelection: () => {
+      if (activeDrag) cancelActiveDrag();
+      else if (state.selectedTowerId != null) actions.closeInspector();
+      else if (hud.openTab) hud.setOpenTab(null);
+    },
     onPreviewChange: (preview) => hud.sync(preview),
     onCameraChange: (camState) => hud.updateCameraUI(camState),
     onCameraTick: (camState) => hud.updateCameraUI(camState),
@@ -347,6 +396,10 @@ function boot(seed = Date.now() & 0xfffffff) {
   });
 }
 
+window.addEventListener('pointermove', handleDragMove);
+window.addEventListener('pointerup', handleDragEnd);
+window.addEventListener('pointercancel', handleDragEnd);
+
 window.addEventListener('keydown', (e) => {
   if (!state || !diorama) return;
   const k = e.key.toLowerCase();
@@ -360,30 +413,28 @@ window.addEventListener('keydown', (e) => {
   }
 
   if (k === 'escape') {
-    if (state.selectedTowerId != null) {
-      window.ddApp?.actions.closeInspector();
-    } else if (state.tool !== 'none') {
-      window.ddApp?.actions.cancelTool();
-    }
+    if (activeDrag) cancelActiveDrag();
+    else if (state.selectedTowerId != null) window.ddApp?.actions.closeInspector();
+    else if (hud.openTab) hud.setOpenTab(null);
   } else if (k === 'r') {
     rotateSelection(state, 1);
     sfx.rotate();
-    diorama.syncPreview();
+    if (activeDrag && activeDrag.kind === 'block' && activeDrag.cell) {
+      diorama.setDragPreview({
+        kind: 'block',
+        handIndex: activeDrag.handIndex,
+        cell: activeDrag.cell,
+      });
+    }
     hud.sync(diorama.currentPreview);
   } else if (k === 'v') {
     diorama.toggleCameraMode();
     sfx.rotate();
     hud.updateCameraUI(diorama.getCameraState());
-  } else if (['1', '2', '3', '4', '5'].includes(k)) {
-    const idx = Number(k) - 1;
-    if (hud.dockTab === 'tower' || state.tool === 'tower') {
-      const key = TOWER_KEYS[idx];
-      if (key) window.ddApp?.actions.selectTowerType(key);
-    } else if (idx < 3) {
-      window.ddApp?.actions.selectCard(idx);
-    }
+  } else if (k === 'b') {
+    hud.toggleTab('block');
   } else if (k === 't') {
-    window.ddApp?.actions.toggleTool(hud.dockTab === 'tower' ? 'block' : 'tower');
+    hud.toggleTab('tower');
   } else if (e.code === 'Space') {
     e.preventDefault();
     handleStartWave(false);
@@ -393,7 +444,10 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => {
   heldKeys.delete(e.key.toLowerCase());
 });
-window.addEventListener('blur', () => heldKeys.clear());
+window.addEventListener('blur', () => {
+  heldKeys.clear();
+  if (activeDrag) cancelActiveDrag();
+});
 
 try {
   boot();

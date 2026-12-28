@@ -1,4 +1,4 @@
-// Drop Defence v3.0 — Outdoor Storybook responsive HUD (M2 Towers, Runes, Rewards & 12 Waves)
+// Drop Defence v3.0 — Outdoor Storybook responsive HUD (M2 Tabbed Pop-up Trays + Drag-and-Drop)
 import {
   MAX_TOWER_LEVEL,
   RUNES,
@@ -36,7 +36,62 @@ function makeMiniShapeSvg(shapeId) {
         `<rect x="${pad + x * sz}" y="${pad + y * sz}" width="${sz - 1.5}" height="${sz - 1.5}" rx="1.8" fill="${def.color}" stroke="${def.baseColor || '#151c2e'}" stroke-width="1.2"/>`
     )
     .join('');
-  return `<svg viewBox="0 0 ${w} ${h}" width="${Math.min(44, w)}" height="${Math.min(34, h)}">${rects}</svg>`;
+  return `<svg viewBox="0 0 ${w} ${h}" width="${Math.min(46, w)}" height="${Math.min(36, h)}" aria-hidden="true">${rects}</svg>`;
+}
+
+function makeTowerIconSvg(towerKey) {
+  switch (towerKey) {
+    case 'arrow':
+      return `<svg viewBox="0 0 48 40" width="42" height="36" aria-hidden="true">
+        <ellipse cx="24" cy="34" rx="14" ry="4" fill="rgba(0,0,0,0.28)"/>
+        <polygon points="14,33 17,19 31,19 34,33" fill="#e6dcc8" stroke="#6b5d47" stroke-width="1.6"/>
+        <rect x="13" y="16" width="22" height="5" rx="2" fill="#2e70db" stroke="#183f85" stroke-width="1.4"/>
+        <rect x="19" y="11" width="10" height="7" rx="1.5" fill="#f0b932" stroke="#8a600a" stroke-width="1.2"/>
+        <path d="M11 12 Q24 2 37 12" fill="none" stroke="#9c6838" stroke-width="3.2" stroke-linecap="round"/>
+        <line x1="24" y1="15" x2="24" y2="3" stroke="#45e2ff" stroke-width="2.6" stroke-linecap="round"/>
+        <polygon points="24,1 20,7 28,7" fill="#7beeff"/>
+      </svg>`;
+    case 'frost':
+      return `<svg viewBox="0 0 48 40" width="42" height="36" aria-hidden="true">
+        <ellipse cx="24" cy="34" rx="14" ry="4" fill="rgba(0,0,0,0.28)"/>
+        <polygon points="14,33 18,22 30,22 34,33" fill="#d6ecfa" stroke="#4ba8db" stroke-width="1.6"/>
+        <polygon points="24,3 33,19 24,27 15,19" fill="#6ce5ff" stroke="#197eb3" stroke-width="1.5"/>
+        <polygon points="24,3 29,19 24,27" fill="#b8f4ff" opacity="0.65"/>
+        <circle cx="11" cy="14" r="3" fill="#c4f6ff"/>
+        <circle cx="37" cy="16" r="2.6" fill="#c4f6ff"/>
+      </svg>`;
+    case 'flame':
+      return `<svg viewBox="0 0 48 40" width="42" height="36" aria-hidden="true">
+        <ellipse cx="24" cy="34" rx="14" ry="4" fill="rgba(0,0,0,0.28)"/>
+        <rect x="14" y="23" width="20" height="10" rx="2" fill="#7a4236" stroke="#3a201b" stroke-width="1.5"/>
+        <polygon points="12,18 36,18 32,25 16,25" fill="#c98828" stroke="#6e4409" stroke-width="1.4"/>
+        <path d="M24 3 C31 10 34 14 31 20 C29 22 19 22 17 20 C14 14 18 11 21 8 C22 10 23 10 24 3 Z" fill="#ff6b24" stroke="#b32c09" stroke-width="1.2"/>
+        <path d="M24 10 C27 13 28 16 26 19 C25 20 23 20 22 19 C20 16 21 13 24 10 Z" fill="#ffe066"/>
+      </svg>`;
+    case 'arcane':
+      return `<svg viewBox="0 0 48 40" width="42" height="36" aria-hidden="true">
+        <ellipse cx="24" cy="34" rx="14" ry="4" fill="rgba(0,0,0,0.28)"/>
+        <polygon points="16,33 19,17 29,17 32,33" fill="#4c3f6e" stroke="#251d3a" stroke-width="1.5"/>
+        <rect x="15" y="23" width="18" height="4" rx="1" fill="#f0c246" stroke="#85610e" stroke-width="1.1"/>
+        <ellipse cx="24" cy="11" rx="11" ry="4" fill="none" stroke="#62ecff" stroke-width="2" transform="rotate(-14 24 11)"/>
+        <polygon points="24,2 30,11 24,19 18,11" fill="#c482ff" stroke="#5d23a3" stroke-width="1.4"/>
+        <polygon points="24,2 27,11 24,19" fill="#eed6ff" opacity="0.6"/>
+      </svg>`;
+    case 'mortar':
+      return `<svg viewBox="0 0 48 40" width="42" height="36" aria-hidden="true">
+        <ellipse cx="24" cy="34" rx="18" ry="4.5" fill="rgba(0,0,0,0.3)"/>
+        <rect x="8" y="23" width="32" height="10" rx="2.5" fill="#d9ccb2" stroke="#6b5e46" stroke-width="1.6"/>
+        <rect x="11" y="19" width="26" height="5" rx="1.5" fill="#565c6b" stroke="#292d38" stroke-width="1.3"/>
+        <g transform="rotate(-38 22 17)">
+          <rect x="14" y="9" width="22" height="12" rx="3" fill="#3a3e4a" stroke="#1f222b" stroke-width="1.4"/>
+          <rect x="32" y="7.5" width="4.5" height="15" rx="1.8" fill="#f0b932" stroke="#855e08" stroke-width="1.2"/>
+        </g>
+        <circle cx="15" cy="18" r="3.4" fill="#232630"/>
+        <circle cx="19" cy="19.5" r="2.8" fill="#232630"/>
+      </svg>`;
+    default:
+      return '';
+  }
 }
 
 export class HudController {
@@ -46,12 +101,25 @@ export class HudController {
     this.actions = actions;
     this.toastTimer = null;
     this.lastTimerSec = null;
-    this.lastHandKey = '';
+    this.lastTrayKey = '';
     this.lastInspectorKey = '';
     this.lastRewardKey = '';
     this.lastPreviewKey = '';
-    this.dockTab = 'block'; // keeps current tab visible when tool === 'none'
+    this.openTab = null; // null | 'block' | 'tower'
     this.renderShell();
+  }
+
+  setOpenTab(tab) {
+    this.openTab = tab === 'block' || tab === 'tower' ? tab : null;
+    this.lastTrayKey = '';
+    this.sync(null);
+  }
+
+  toggleTab(tab) {
+    if (tab !== 'block' && tab !== 'tower') return;
+    this.openTab = this.openTab === tab ? null : tab;
+    this.lastTrayKey = '';
+    this.sync(null);
   }
 
   renderShell() {
@@ -99,8 +167,11 @@ export class HudController {
 
       <aside class="inspector-panel hidden" id="inspector-panel"></aside>
 
-      <div class="hud-hint">拖曳旋轉 / 調仰角 · 右鍵/Esc 取消點選 · V 俯瞰 · R 轉方塊 · Space 下一波</div>
+      <div class="hud-hint">拖曳旋轉 / 調仰角 · 點選石牆或防禦塔分頁後拖曳放置 · R 旋轉 · V 俯瞰 · Space 下一波</div>
       <div id="hud-toast" class="hud-toast" aria-live="polite"></div>
+
+      <div id="drag-cancel-zone" class="drag-cancel-zone" aria-hidden="true">✕ 拖曳至此取消放置</div>
+      <div id="drag-float-pill" class="drag-float-pill hidden" aria-hidden="true"></div>
 
       <div id="hud-reward-overlay" class="hud-overlay hidden">
         <div class="reward-card-wrap">
@@ -119,16 +190,22 @@ export class HudController {
       </div>
 
       <footer class="hud-bottom">
-        <div class="dock-panel">
-          <div class="tool-toggle">
-            <button class="tool-btn active" id="tool-none" title="取消點選 / 檢視地形與點擊防禦塔 (Esc / 右鍵)">✋ 檢視</button>
-            <button class="tool-btn" id="tool-block">🧱 石牆 <small id="block-rem">3/3</small></button>
-            <button class="tool-btn" id="tool-tower">🏰 建塔</button>
+        <div class="tray-popover tray-hidden" id="tray-popover">
+          <div class="tray-head">
+            <span class="tray-title" id="tray-title"></span>
+            <div class="tray-head-actions">
+              <button class="tray-mini-btn hidden" id="tray-rotate" title="旋轉方塊 (R)">↻ 旋轉 (R)</button>
+              <button class="tray-mini-btn" id="tray-close" title="收合欄位 (Esc)">✕</button>
+            </div>
           </div>
-          <div class="hand-bar" id="hand-bar"></div>
+          <div class="tray-cards" id="tray-cards"></div>
+        </div>
+        <div class="dock-panel" id="dock-panel">
+          <div class="tool-toggle">
+            <button class="tool-btn" id="tab-block">🧱 石牆 <small id="block-rem">3/3</small></button>
+            <button class="tool-btn" id="tab-tower">🏰 防禦塔</button>
+          </div>
           <div class="dock-actions">
-            <button class="hud-btn" id="btn-rotate" title="旋轉方塊 (R)">↻ R</button>
-            <button class="hud-btn confirm-btn hidden" id="btn-confirm">✓ 確認放置</button>
             <button class="cta-btn" id="btn-wave">下一波 (Space)</button>
           </div>
         </div>
@@ -165,14 +242,20 @@ export class HudController {
     this.$compassArrow = this.root.querySelector('#compass-arrow');
     this.$speed = this.root.querySelector('#btn-speed');
     this.$mute = this.root.querySelector('#btn-mute');
-    this.$toolNone = this.root.querySelector('#tool-none');
-    this.$toolBlock = this.root.querySelector('#tool-block');
+
+    this.$trayPopover = this.root.querySelector('#tray-popover');
+    this.$trayTitle = this.root.querySelector('#tray-title');
+    this.$trayRotate = this.root.querySelector('#tray-rotate');
+    this.$trayClose = this.root.querySelector('#tray-close');
+    this.$trayCards = this.root.querySelector('#tray-cards');
+    this.$dockPanel = this.root.querySelector('#dock-panel');
+    this.$tabBlock = this.root.querySelector('#tab-block');
     this.$blockRem = this.root.querySelector('#block-rem');
-    this.$toolTower = this.root.querySelector('#tool-tower');
-    this.$handBar = this.root.querySelector('#hand-bar');
-    this.$btnRotate = this.root.querySelector('#btn-rotate');
-    this.$btnConfirm = this.root.querySelector('#btn-confirm');
+    this.$tabTower = this.root.querySelector('#tab-tower');
     this.$btnWave = this.root.querySelector('#btn-wave');
+    this.$dragCancelZone = this.root.querySelector('#drag-cancel-zone');
+    this.$dragFloatPill = this.root.querySelector('#drag-float-pill');
+
     this.$toast = this.root.querySelector('#hud-toast');
     this.$overlay = this.root.querySelector('#hud-overlay');
     this.$overlayTitle = this.root.querySelector('#overlay-title');
@@ -185,15 +268,37 @@ export class HudController {
     this.$compass.addEventListener('click', () => this.actions.resetNorth());
     this.$speed.addEventListener('click', () => this.actions.toggleSpeed());
     this.$mute.addEventListener('click', () => this.actions.toggleMute());
-    this.$toolNone.addEventListener('click', () => this.actions.cancelTool());
-    this.$toolBlock.addEventListener('click', () => this.actions.toggleTool('block'));
-    this.$toolTower.addEventListener('click', () => this.actions.toggleTool('tower'));
-    this.$btnRotate.addEventListener('click', () => this.actions.rotateBlock());
-    this.$btnConfirm.addEventListener('click', () => this.actions.confirmTouch());
+
+    this.$tabBlock.addEventListener('click', () => this.toggleTab('block'));
+    this.$tabTower.addEventListener('click', () => this.toggleTab('tower'));
+    this.$trayRotate.addEventListener('click', () => this.actions.rotateBlock());
+    this.$trayClose.addEventListener('click', () => this.setOpenTab(null));
     this.$btnWave.addEventListener('click', () => this.actions.startWave());
     this.root.querySelector('#btn-restart').addEventListener('click', () => this.actions.restart());
 
     this.sync();
+  }
+
+  getCancelZoneRect() {
+    return this.$dragCancelZone.getBoundingClientRect();
+  }
+
+  setDraggingUI(active, overCancel = false, label = '', clientX = 0, clientY = 0) {
+    this.$trayPopover.classList.toggle('drag-dim', active);
+    this.$dockPanel.classList.toggle('drag-dim', active);
+    this.$dragCancelZone.classList.toggle('active', active);
+    this.$dragCancelZone.classList.toggle('over', active && overCancel);
+    this.$dragCancelZone.textContent = overCancel ? '✕ 放手取消放置' : '✕ 拖曳至此取消放置';
+
+    if (active && label && (clientX > 0 || clientY > 0)) {
+      this.$dragFloatPill.classList.remove('hidden');
+      this.$dragFloatPill.classList.toggle('cancel', overCancel);
+      this.$dragFloatPill.textContent = overCancel ? `取消放置 ${label}` : `拖曳放置：${label}`;
+      this.$dragFloatPill.style.left = `${clientX}px`;
+      this.$dragFloatPill.style.top = `${clientY}px`;
+    } else {
+      this.$dragFloatPill.classList.add('hidden');
+    }
   }
 
   updateCameraUI(camState) {
@@ -250,6 +355,87 @@ export class HudController {
         this.$timer.textContent = s.phase === 'victory' ? '已通關' : '結束';
         this.$timerBadge.classList.remove('timer-warn', 'timer-urgent', 'timer-combat');
       }
+    }
+  }
+
+  syncTray() {
+    const s = this.state;
+    this.$tabBlock.classList.toggle('active', this.openTab === 'block');
+    this.$tabBlock.classList.toggle('depleted', s.phase !== 'prep' || s.hand.length === 0);
+    this.$tabTower.classList.toggle('active', this.openTab === 'tower');
+
+    if (!this.openTab) {
+      this.$trayPopover.classList.add('tray-hidden');
+      this.lastTrayKey = '';
+      return;
+    }
+
+    this.$trayPopover.classList.remove('tray-hidden');
+    const trayKey =
+      this.openTab === 'tower'
+        ? `tower|${s.gold}|${s.phase}`
+        : `block|${s.phase}|${s.hand.map((c) => c.uid).join(',')}`;
+    if (trayKey === this.lastTrayKey) return;
+    this.lastTrayKey = trayKey;
+
+    if (this.openTab === 'block') {
+      this.$trayTitle.textContent = `🧱 石牆分頁（拖曳至空地放置 · 餘 ${s.hand.length}/${s.blocksPerRound}）`;
+      this.$trayRotate.classList.toggle('hidden', s.phase !== 'prep' || s.hand.length === 0);
+
+      if (s.phase === 'combat') {
+        this.$trayCards.innerHTML = `<div class="hand-status">戰鬥中 — 守完本波重抽 3 件</div>`;
+      } else if (s.phase === 'reward') {
+        this.$trayCards.innerHTML = `<div class="hand-status">請先選擇波次獎勵</div>`;
+      } else if (s.hand.length === 0) {
+        this.$trayCards.innerHTML = `<div class="hand-status done">本回合方塊已用完</div>`;
+      } else {
+        this.$trayCards.innerHTML = s.hand
+          .map((card, idx) => {
+            const def = TETROMINOES[card.shapeId];
+            const label = def?.label || card.shapeId;
+            return `
+              <button type="button" class="tray-card" data-drag-block="${idx}" title="拖曳 ${label} 至空地放置（拖曳時按 R 可旋轉）">
+                <span class="tc-icon">${makeMiniShapeSvg(card.shapeId)}</span>
+                <span class="tc-name">${label}</span>
+              </button>`;
+          })
+          .join('');
+        this.$trayCards.querySelectorAll('[data-drag-block]').forEach((btn) => {
+          btn.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0 && e.pointerType === 'mouse') return;
+            const idx = Number(btn.dataset.dragBlock);
+            const card = s.hand[idx];
+            if (!card) return;
+            const label = TETROMINOES[card.shapeId]?.label || card.shapeId;
+            e.preventDefault();
+            this.actions.startCardDrag(e, { kind: 'block', handIndex: idx, shapeId: card.shapeId, label });
+          });
+        });
+      }
+    } else {
+      this.$trayTitle.textContent = '🏰 防禦塔分頁（拖曳至石牆放手建造）';
+      this.$trayRotate.classList.add('hidden');
+      this.$trayCards.innerHTML = TOWER_KEYS.map((key) => {
+        const def = TOWERS[key];
+        const affordable = s.gold >= def.cost;
+        return `
+          <button type="button" class="tray-card ${affordable ? '' : 'unaffordable'}" data-drag-tower="${key}" title="拖曳 ${def.name} 至石牆建造（${def.desc}）">
+            ${def.footprint > 1 ? `<span class="tc-size">${def.footprint}×${def.footprint}</span>` : ''}
+            <span class="tc-icon">${makeTowerIconSvg(key)}</span>
+            <span class="tc-name">${def.name}</span>
+            <span class="tc-cost">${def.cost}g</span>
+          </button>`;
+      }).join('');
+      this.$trayCards.querySelectorAll('[data-drag-tower]').forEach((btn) => {
+        btn.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0 && e.pointerType === 'mouse') return;
+          const key = btn.dataset.dragTower;
+          const def = TOWERS[key];
+          if (!def) return;
+          e.preventDefault();
+          this.actions.startCardDrag(e, { kind: 'tower', towerType: key, label: def.name });
+        });
+      });
     }
   }
 
@@ -435,63 +621,10 @@ export class HudController {
     this.syncWavePreviewAndBoss();
     this.syncInspector();
     this.syncRewardModal();
+    this.syncTray();
 
     this.$speed.textContent = `${s.speed}×`;
     this.$blockRem.textContent = `${s.hand.length}/${s.blocksPerRound}`;
-    this.$toolNone.classList.toggle('active', s.tool === 'none');
-    this.$toolBlock.classList.toggle('active', s.tool === 'block');
-    this.$toolBlock.classList.toggle('depleted', s.phase !== 'prep' || s.hand.length === 0);
-    this.$toolTower.classList.toggle('active', s.tool === 'tower');
-    this.$btnRotate.style.display = s.tool === 'block' && s.phase === 'prep' && s.hand.length > 0 ? '' : 'none';
-
-    const handKey =
-      this.dockTab === 'tower'
-        ? `tower|${s.tool}|${s.selectedTowerType}|${s.gold}`
-        : `block|${s.phase}|${s.tool}|${s.selectedHandIndex}|${s.hand.map((c) => c.uid).join(',')}`;
-    if (handKey !== this.lastHandKey) {
-      this.lastHandKey = handKey;
-      this.$handBar.style.display = 'flex';
-      if (this.dockTab === 'tower') {
-        this.$handBar.innerHTML = TOWER_KEYS.map((key, idx) => {
-          const def = TOWERS[key];
-          const selected = s.tool === 'tower' && key === s.selectedTowerType;
-          const affordable = s.gold >= def.cost;
-          return `
-            <button class="tower-card ${selected ? 'selected' : ''} ${affordable ? '' : 'unaffordable'}" data-tower-key="${key}" title="${def.name}（${def.desc}）">
-              <span class="tc-key">${idx + 1}</span>
-              ${def.footprint > 1 ? `<span class="tc-size">${def.footprint}×${def.footprint}</span>` : ''}
-              <span class="tc-top">${def.icon} ${def.name}</span>
-              <span class="tc-cost">${def.cost}g</span>
-            </button>`;
-        }).join('');
-        this.$handBar.querySelectorAll('[data-tower-key]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            this.actions.selectTowerType(btn.dataset.towerKey);
-          });
-        });
-      } else if (s.phase === 'combat') {
-        this.$handBar.innerHTML = `<div class="hand-status">戰鬥中 — 守完本波重抽 3 件</div>`;
-      } else if (s.phase === 'reward') {
-        this.$handBar.innerHTML = `<div class="hand-status">請先選擇波次獎勵</div>`;
-      } else if (s.hand.length === 0) {
-        this.$handBar.innerHTML = `<div class="hand-status done">本回合方塊已用完</div>`;
-      } else {
-        this.$handBar.innerHTML = s.hand
-          .map(
-            (card, idx) =>
-              `<button class="card-chip ${s.tool === 'block' && idx === s.selectedHandIndex ? 'selected' : ''}" data-idx="${idx}" title="選擇方塊 ${card.shapeId}">
-                ${makeMiniShapeSvg(card.shapeId)}
-                <span>${card.shapeId}</span>
-              </button>`
-          )
-          .join('');
-        this.$handBar.querySelectorAll('.card-chip').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            this.actions.selectCard(Number(btn.dataset.idx));
-          });
-        });
-      }
-    }
 
     if (s.phase === 'prep') {
       this.$btnWave.disabled = false;
@@ -524,10 +657,6 @@ export class HudController {
 
   setMuteIcon(muted) {
     this.$mute.textContent = muted ? '🔇' : '🔊';
-  }
-
-  showConfirmButton(visible) {
-    this.$btnConfirm.classList.toggle('hidden', !visible);
   }
 
   showToast(msg, tone = 'info', durationMs = null) {
