@@ -1,25 +1,43 @@
 ---
 name: drop-defence-dev
-description: Development, local preview, and end-to-end relay testing workflow for Drop Defence (static HD-2D game client + Cloudflare Worker Durable Object PvP relay).
+description: Development, local preview, testing, and asset/relay workflow for Drop Defence v3.0 (Three.js 0.187 Low-Poly maze-building roguelite TD + Cloudflare Worker Durable Object relay).
 ---
-# Drop Defence Development Workflow
 
-## Architecture
+# Drop Defence v3.0 Development Workflow
 
-- **Game client**: `index.html` (PixiJS v8 WebGL2 + Canvas 2D fallback) plus HD-2D visual modules in `scripts/hd2d-sprites.js`, `scripts/hd2d-backdrop.js`, and `scripts/hd2d-shader.js`.
-- **PvP WebSocket relay**: `relay/worker.js` + `relay/wrangler.jsonc` (Cloudflare Worker with SQLite-backed `DropDefenceRoom` Durable Object, deployed at `https://drop-defence-relay.area977.workers.dev`).
-- **Tests**: `tests/relay.test.mjs` verifies inline `<script>` syntax in `index.html`, PeerJS removal, and full PvP room lifecycle (health, pairing, fullwidth room codes, ping/pong, monster filtering, forfeit, rematch, lobby/mid-match reconnect).
+## Architecture (`3.0.0-m1.3+`)
+
+Zero-bundler static ES Modules served directly by a local HTTP server and GitHub Pages (`https://area977.github.io/Drop-Defence/`):
+
+- **Entry**: `index.html` (Three.js `0.187.0` CDN importmap + HUD DOM) → `src/main.js`
+- **Pure simulation (`src/core/`)** — *zero DOM / Three.js imports, Node-testable*:
+  - `src/core/constants.js` — grid dimensions (`14×14` solo / `16×18` co-op), cell types (`CELL.OBSTACLE`, walls, castle), 7 uniquely colored tetrominoes, wave definitions, economy constants
+  - `src/core/pathfinding.js` — BFS/flow-field pathing from North war-gates (`row 0`) to South Castle Keep, path-length delta (`+N`), anti-blocking validation
+  - `src/core/sim.js` — prep countdown (`100s` solo / `60s` co-op), 3-piece hand & burn, tower placement/targeting, enemy movement & wave counts (`getWaveEnemyCounts`)
+- **3D Rendering (`src/render/`)**:
+  - `src/render/diorama.js` — Three.js WebGLRenderer, `RoomEnvironment` PMREM IBL, 360° horizontal orbit + `45°–55°` pitch ⇄ North-up top-down (`V`), raycasting & ground-projected tower range circle
+  - `src/render/environment.js` — sunlit outdoor storybook Low-Poly valley, hills, turquoise brook, siege roads, drifting clouds
+  - `src/render/meshes.js` — Medieval Castle Keep (`createCastleCoreMesh`), uniquely colored tetromino stone walls, trees/rocks, towers, enemies
+  - `src/render/pathRibbon.js` — GLSL fiber-optic path ribbons (danger-crimson enemy routes, cyan placement preview)
+- **UI & Audio**: `src/ui/hud.js` (HUD, upright bottom hand SVG icons, pitch slider, wave `剩餘/總數` counter) & `src/audio/sfx.js` (Web Audio procedural SFX)
+- **Networking Relay (`relay/`)**: `relay/worker.js` + `relay/wrangler.jsonc` — Cloudflare Worker + SQLite Durable Object (`DropDefenceRoom`, deployed at `https://drop-defence-relay.area977.workers.dev`), targeted for M3 host-authoritative 2-player co-op
+- **Design Doc**: `docs/GDD.md` (features, decisions `D-001`–`D-009`, milestones M1–M4)
+- **Legacy v2.7**: Archived on branch `legacy/v2.7` / tag `v2.7-legacy` (`scripts/hd2d-*.js` are legacy files, unused by v3.0)
 
 ## Local Dev Servers
 
-When `.agents/environment.json` terminals are running (or started manually):
+1. **Game static server** (port `8080`, required for ES Modules):
+   - macOS / Linux (or `.agents/environment.json` cloud terminal):
+     ```bash
+     python3 -m http.server 8080 --bind 127.0.0.1
+     ```
+   - Windows PowerShell (zero-Python Node fallback if `python3` is unavailable):
+     ```powershell
+     npx -y http-server . -a 127.0.0.1 -p 8080 -c-1
+     ```
+   Open `http://127.0.0.1:8080/` (append `?relay=ws://127.0.0.1:8787/ws` when testing against a local relay).
 
-1. **Game static server** (port `8080`):
-   ```bash
-   python3 -m http.server 8080 --bind 127.0.0.1
-   ```
-   Open `http://127.0.0.1:8080/index.html` (or append `?relay=ws://127.0.0.1:8787/ws` to point PvP at the local relay).
-2. **Local Cloudflare Worker relay** (port `8787`):
+2. **Local Cloudflare Worker relay** (port `8787`, optional for M3 networking):
    ```bash
    WRANGLER_SEND_METRICS=false wrangler dev --config relay/wrangler.jsonc --ip 127.0.0.1 --port 8787 --inspector-port 0
    ```
@@ -27,19 +45,31 @@ When `.agents/environment.json` terminals are running (or started manually):
 
 ## Verification Commands
 
-- **Syntax checks** (worker + HD-2D modules):
+- **Syntax check** (all `src/**/*.js` modules + `relay/worker.js`):
   ```bash
-  npm run check && for f in scripts/*.js; do node --check "$f"; done
+  npm run check
   ```
-- **End-to-end relay tests against local Wrangler dev server**:
+- **Core simulation & pathfinding tests** (fast, offline, run on every code change):
   ```bash
-  RELAY_HTTP=http://127.0.0.1:8787 RELAY_WS=ws://127.0.0.1:8787/ws npm test
+  npm run test:core
   ```
-- **End-to-end relay tests against production relay**:
+- **Relay integration tests** (run when modifying `relay/` or co-op networking):
+  ```bash
+  # Against production relay:
+  npm run test:relay
+
+  # Against local Wrangler dev server:
+  RELAY_HTTP=http://127.0.0.1:8787 RELAY_WS=ws://127.0.0.1:8787/ws npm run test:relay
+  ```
+- **Full suite**:
   ```bash
   npm test
   ```
 
-## Collaboration Policy
+## Collaboration & Asset Guidelines
 
-Per `AGENTS.md`, check open PRs before editing and update `ChangeLog.md` with every change.
+- Per `AGENTS.md` and `.agents/rules/drop-defence.md`:
+  - Check `git status`, open PRs, `docs/GDD.md`, and `ChangeLog.md` before starting work.
+  - Work on feature branches and open Pull Requests (never push directly to `main`, which auto-deploys GitHub Pages).
+  - Update `ChangeLog.md` on every change, and update `docs/GDD.md` when design decisions or milestone statuses change.
+  - When authoring 3D Low-Poly assets locally with Blender/Affinity MCPs on the home workstation, save exported `.glb`/texture assets under `assets/` and commit via PR so cloud Remote Agent sessions receive them automatically.
