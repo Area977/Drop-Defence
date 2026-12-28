@@ -275,6 +275,7 @@ export class DioramaRenderer {
       elev: this.cameraElev,
       elevDeg: Math.round(THREE.MathUtils.radToDeg(shownElev)),
       lockedNorth: this.cameraMode === 'topdown',
+      resetting: !!this.mechanicalReset,
     };
   }
 

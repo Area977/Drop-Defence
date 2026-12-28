@@ -373,7 +373,10 @@ export class HudController {
 
     if (!isTop && Number.isFinite(camState.elevDeg)) {
       this.$elevVal.textContent = `${camState.elevDeg}°`;
-      if (document.activeElement !== this.$elevSlider) {
+      if (camState.resetting && document.activeElement === this.$elevSlider) {
+        this.$elevSlider.blur();
+      }
+      if (camState.resetting || document.activeElement !== this.$elevSlider) {
         this.$elevSlider.value = String(camState.elevDeg);
       }
     } else if (isTop) {

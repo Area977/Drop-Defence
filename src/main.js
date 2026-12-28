@@ -242,9 +242,6 @@ function boot({ preset = currentPreset, seed = Date.now() & 0xfffffff, screen = 
       }
       hud.setScreen('closed');
       try {
-        window.open('', '_self')?.close();
-      } catch {}
-      try {
         window.close();
       } catch {}
     },
